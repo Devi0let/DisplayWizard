@@ -7,9 +7,9 @@
 <p align="center">Переключайте раскладки мониторов в Windows из трея или по глобальной горячей клавише.</p>
 
 <p align="center">
-  <a href="../../releases/latest">⬇ Скачать</a> ·
+  <a href="https://github.com/Devi0let/DisplayWizard/releases/latest">⬇ Скачать</a> ·
   <a href="#скриншоты">🖼 Скриншоты</a> ·
-  <a href="../../issues/new/choose">💬 Обратная связь</a> ·
+  <a href="https://github.com/Devi0let/DisplayWizard/issues/new/choose">💬 Обратная связь</a> ·
   <a href="README.md">🇬🇧 English</a>
 </p>
 
@@ -17,20 +17,22 @@
 
 ## Скриншоты
 
-| Сохранённые профили | Редактор раскладки |
-| --- | --- |
-| [![Профили для работы, игры с HDR и одного монитора](media/profiles.jpg)](media/profiles.jpg) | [![Редактор раскладки с тремя мониторами и настройками экранов](media/editor.jpg)](media/editor.jpg) |
+### Сохранённые профили
+
+[![Список профилей DisplayWizard с тремя раскладками](media/profiles-ru.png)](media/profiles-ru.png)
+
+### Редактор раскладки
+
+[![Три монитора и настройки разрешения, частоты, HDR и координат X/Y](media/editor-ru.png)](media/editor-ru.png)
 
 ## ⬇ Установка
 
-Скачайте пакет для **64-разрядной Windows** в разделе [Releases](../../releases/latest).
+Скачайте пакет для **64-разрядной Windows** в разделе [Releases](https://github.com/Devi0let/DisplayWizard/releases/latest).
 
 | Пакет | Как запустить |
 | --- | --- |
 | **Установщик** · `DisplayWizard-1.0.0-setup.exe` | Запустите установщик. Он добавит ярлык в меню «Пуск» и предложит автозапуск. |
 | **Портативная версия** · `DisplayWizard-1.0.0-portable.zip` | Распакуйте архив и откройте `DisplayWizard.exe`. |
-
-Контрольные суммы файлов лежат рядом с пакетами в `SHA256SUMS.txt`.
 
 ## 🎛 Первый профиль
 
@@ -44,7 +46,7 @@
 
 ## 💬 Обратная связь
 
-[Сообщите об ошибке или предложите улучшение](../../issues/new/choose) в разделе Issues.
+[Сообщите об ошибке или предложите улучшение](https://github.com/Devi0let/DisplayWizard/issues/new/choose) в разделе Issues.
 
 ## 🛠 Сборка
 

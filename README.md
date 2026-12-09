@@ -7,9 +7,9 @@
 <p align="center">Switch monitor layouts on Windows from the system tray or with a global shortcut.</p>
 
 <p align="center">
-  <a href="../../releases/latest">⬇ Download</a> ·
+  <a href="https://github.com/Devi0let/DisplayWizard/releases/latest">⬇ Download</a> ·
   <a href="#screenshots">🖼 Screenshots</a> ·
-  <a href="../../issues/new/choose">💬 Feedback</a> ·
+  <a href="https://github.com/Devi0let/DisplayWizard/issues/new/choose">💬 Feedback</a> ·
   <a href="README.ru.md">🇷🇺 Русский</a>
 </p>
 
@@ -17,20 +17,22 @@ Save a profile for work, gaming, or a single screen. Each profile remembers whic
 
 ## Screenshots
 
-| Saved profiles | Layout editor |
-| --- | --- |
-| [![Profiles for work, HDR gaming, and a single monitor](media/profiles-en.jpg)](media/profiles-en.jpg) | [![Layout editor with three monitors and per-display controls](media/editor-en.jpg)](media/editor-en.jpg) |
+### Saved profiles
+
+[![DisplayWizard profile list with three layouts](media/profiles-en.png)](media/profiles-en.png)
+
+### Layout editor
+
+[![Three monitors with per-display resolution, refresh rate, HDR, and X/Y controls](media/editor-en.png)](media/editor-en.png)
 
 ## ⬇ Install
 
-Download a package for **64-bit Windows** from [Releases](../../releases/latest).
+Download a package for **64-bit Windows** from [Releases](https://github.com/Devi0let/DisplayWizard/releases/latest).
 
 | Package | How to start |
 | --- | --- |
 | **Installer** · `DisplayWizard-1.0.0-setup.exe` | Run Setup. It adds a Start menu shortcut and offers to start DisplayWizard with Windows. |
 | **Portable** · `DisplayWizard-1.0.0-portable.zip` | Extract the archive and open `DisplayWizard.exe`. |
-
-File checksums are listed in `SHA256SUMS.txt` alongside the downloads.
 
 ## 🎛 First profile
 
@@ -44,7 +46,7 @@ Use `--tray` to start in the system tray. Run `.\tools\DisplayWizard-cli.exe --h
 
 ## 💬 Feedback
 
-[Report a bug or suggest an improvement](../../issues/new/choose) in GitHub Issues.
+[Report a bug or suggest an improvement](https://github.com/Devi0let/DisplayWizard/issues/new/choose) in GitHub Issues.
 
 ## 🛠 Build
 

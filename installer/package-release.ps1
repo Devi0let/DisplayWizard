@@ -84,13 +84,8 @@ try {
         $assets += Join-Path $output "DisplayWizard-$version-setup.exe"
     }
 
-    $hashes = Get-FileHash -LiteralPath $assets -Algorithm SHA256 | ForEach-Object {
-        "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)"
-    }
-    $checksumFile = Join-Path $output 'SHA256SUMS.txt'
-    Set-Content -LiteralPath $checksumFile -Value $hashes -Encoding ascii
     New-Item -ItemType Directory -Force $dist | Out-Null
-    Copy-Item -LiteralPath ($assets + $checksumFile) -Destination $dist -Force
+    Copy-Item -LiteralPath $assets -Destination $dist -Force
 }
 finally {
     $env:CARGO_ENCODED_RUSTFLAGS = $originalEncodedFlags

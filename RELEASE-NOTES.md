@@ -6,4 +6,4 @@
 - Поддерживает русский и английский интерфейс. Для скриптов есть `tools\DisplayWizard-cli.exe`.
 - Портативная сборка хранит профили рядом с программой. Установленная сборка хранит их в `%APPDATA%\DisplayWizard`.
 
-Для установки скачайте `DisplayWizard-1.0.0-setup.exe`. Для запуска из папки распакуйте `DisplayWizard-1.0.0-portable.zip` и откройте `DisplayWizard.exe`. Контрольные суммы доступны в `SHA256SUMS.txt`.
+Для установки скачайте `DisplayWizard-1.0.0-setup.exe`. Для запуска из папки распакуйте `DisplayWizard-1.0.0-portable.zip` и откройте `DisplayWizard.exe`.
