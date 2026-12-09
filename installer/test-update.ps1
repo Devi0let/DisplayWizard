@@ -28,14 +28,15 @@ function Invoke-RestMethod($Uri, [switch] $UseBasicParsing, $TimeoutSec, $Header
 }
 
 function Invoke-WebRequest($Uri, [switch] $UseBasicParsing, $TimeoutSec, $OutFile) {
-    Assert ($Uri -like "https://github.com/example/DisplayWizard/releases/download/v2.0.0/*") "Unexpected asset URI: $Uri"
-    if ($OutFile) {
-        [IO.File]::Copy($fixtureZip, $OutFile, $true)
-        if ($script:corruptArchive) { [IO.File]::AppendAllText($OutFile, 'corrupt') }
-        return
-    }
-    $bytes = if ($Uri.EndsWith('.sig')) { $script:signature } else { $manifestBytes }
-    return @{ RawContentStream = [IO.MemoryStream]::new([byte[]]$bytes) }
+    Assert ($Uri -ceq "https://github.com/example/DisplayWizard/releases/download/v2.0.0/$zipName" -and $OutFile) "Unexpected asset URI: $Uri"
+    [IO.File]::Copy($fixtureZip, $OutFile, $true)
+    if ($script:corruptArchive) { [IO.File]::AppendAllText($OutFile, 'corrupt') }
+}
+
+function New-TestUpdateRecord($kind, $bytes, $signature) {
+    $encoded = [Convert]::ToBase64String($bytes)
+    $proof = [Convert]::ToBase64String($signature)
+    return "<!-- displaywizard-update-v1 $kind`n$encoded`n$proof`n-->"
 }
 
 function Start-DisplayWizard($ready, $rollback) {
@@ -80,11 +81,12 @@ try {
     } | ConvertTo-Json -Compress
     $manifestBytes = [Text.Encoding]::UTF8.GetBytes($manifest)
     $signature = $rsa.SignData($manifestBytes, 'SHA256')
+    $record = New-TestUpdateRecord 'portable' $manifestBytes $signature
     $releaseResponse = @{
         tag_name = 'v2.0.0'; draft = $false; prerelease = $false
+        body = "Unsigned release description`n`n$record`n"
         assets = @(
-            @{ name = $manifestName; state = 'uploaded'; size = $manifestBytes.Length }
-            @{ name = "$manifestName.sig"; state = 'uploaded'; size = $signature.Length }
+            @{ name = 'DisplayWizard-2.0.0-setup.exe'; state = 'uploaded'; size = 1 }
             @{ name = $zipName; state = 'uploaded'; size = (Get-Item -LiteralPath $fixtureZip).Length }
         )
     }
@@ -94,9 +96,11 @@ try {
     $releaseResponse.prerelease = $true
     Assert (!(Get-Release $feed '')) 'Offered a prerelease'
     $releaseResponse.prerelease = $false
+    $releaseResponse.body = "$record`n`n$record`n"
+    Assert-Rejected { Get-Release $feed '' } 'duplicate update records'
     $signature[0] = $signature[0] -bxor 1
+    $releaseResponse.body = New-TestUpdateRecord 'portable' $manifestBytes $signature
     Assert-Rejected { Get-Release $feed '' } 'signature is invalid'
-    $signature[0] = $signature[0] -bxor 1
 
     [IO.Directory]::CreateDirectory($work) | Out-Null
     [IO.File]::WriteAllText((Join-Path $work 'go'), '')
@@ -151,7 +155,10 @@ try {
                 sha256 = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant()
             } | ConvertTo-Json -Compress
             $bytes = [Text.Encoding]::UTF8.GetBytes($json)
-            $manifest = Get-SignedManifest $feed $bytes ($rsa.SignData($bytes, 'SHA256')) $version
+            $record = New-TestUpdateRecord 'setup' $bytes ($rsa.SignData($bytes, 'SHA256'))
+            $description = "$record`n`n$($script:record)`n".Replace("`n", "`r`n")
+            $manifest = Get-EmbeddedReleaseManifest $feed $description $version
+            Assert ($manifest.version -ceq $version) 'Could not verify the embedded Setup record'
             return @{ Uri = $fixture; Manifest = $manifest }
         }
 

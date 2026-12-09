@@ -7,6 +7,9 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+
 jobs:
   release:
     runs-on: windows-latest
@@ -42,12 +45,38 @@ jobs:
         shell: pwsh
         env:
           DISPLAYWIZARD_UPDATE_KEY: ${{ secrets.DISPLAYWIZARD_UPDATE_KEY }}
-        run: ./installer/package-release.ps1 -Iscc $env:ISCC -RepositoryUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" -ReleaseTag $env:GITHUB_REF_NAME
+        run: |
+          $notes = Join-Path $env:RUNNER_TEMP 'DisplayWizard-release.md'
+          ./installer/package-release.ps1 -Iscc $env:ISCC -RepositoryUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" -ReleaseTag $env:GITHUB_REF_NAME -ReleaseNotesPath $notes
 
-      - name: Create a draft release
+      - name: Create or refresh the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $assets = (Get-ChildItem -LiteralPath dist -File).FullName
-          gh release create $env:GITHUB_REF_NAME @assets --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "DisplayWizard $env:GITHUB_REF_NAME" --notes-file RELEASE-NOTES.md
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag.Substring(1)
+          $notes = Join-Path $env:RUNNER_TEMP 'DisplayWizard-release.md'
+          $assets = (Get-Item -LiteralPath "dist/DisplayWizard-$version-portable.zip", "dist/DisplayWizard-$version-setup.exe").FullName
+          $response = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --paginate --slurp
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to list GitHub releases.' }
+          $pages = ($response -join "`n") | ConvertFrom-Json -NoEnumerate
+          $existing = foreach ($page in $pages) {
+            $page | Where-Object { $_.tag_name -ceq $tag }
+          }
+          if (!$existing) {
+            gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "DisplayWizard $tag" --notes-file $notes
+            exit $LASTEXITCODE
+          }
+          if (!$existing.draft) { throw "Release $tag has already been published." }
+          gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to replace the packages in the draft.' }
+          gh release edit $tag --repo $env:GITHUB_REPOSITORY --notes-file $notes
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to update the draft notes.' }
+          $obsolete = @('DisplayWizard-portable-update.json', 'DisplayWizard-portable-update.json.sig', 'DisplayWizard-setup-update.json', 'DisplayWizard-setup-update.json.sig')
+          foreach ($asset in $existing.assets) {
+            if ($asset.name -cin $obsolete) {
+              gh api --method DELETE "repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset.id)"
+              if ($LASTEXITCODE -ne 0) { throw "Unable to remove the obsolete asset $($asset.name)." }
+            }
+          }

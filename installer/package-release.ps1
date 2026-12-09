@@ -1,7 +1,8 @@
 param(
     [string] $Iscc,
     [string] $RepositoryUrl,
-    [string] $ReleaseTag
+    [string] $ReleaseTag,
+    [string] $ReleaseNotesPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,6 +12,10 @@ if ($updateKey) { Remove-Item Env:DISPLAYWIZARD_UPDATE_KEY }
 if ($ReleaseTag -and !$updateKey) {
     throw 'Set the DISPLAYWIZARD_UPDATE_KEY repository secret before building a tagged release.'
 }
+if ($updateKey -and !$ReleaseNotesPath) {
+    throw 'Set -ReleaseNotesPath when signing a release.'
+}
+if ($ReleaseNotesPath) { $ReleaseNotesPath = [IO.Path]::GetFullPath($ReleaseNotesPath) }
 if ($updateKey -and $RepositoryUrl -cnotmatch '^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)/?$') {
     throw 'Signed updates require a public GitHub repository URL.'
 }
@@ -19,9 +24,9 @@ $root = Split-Path $PSScriptRoot -Parent
 $originalEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
 $rsa = $null
 $utf8 = [Text.UTF8Encoding]::new($false)
+$releaseNotes = [IO.File]::ReadAllText((Join-Path $root 'RELEASE-NOTES.md')).Trim()
 
-function Write-UpdateManifest($artifact, $variant) {
-    $manifestPath = Join-Path $output "DisplayWizard-$variant-update.json"
+function New-UpdateRecord($artifact, $variant) {
     $manifest = [ordered]@{
         schema = 1
         repository = $repository
@@ -29,12 +34,12 @@ function Write-UpdateManifest($artifact, $variant) {
         archive = Split-Path $artifact -Leaf
         size = (Get-Item -LiteralPath $artifact).Length
         sha256 = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
-        notes = ([IO.File]::ReadAllText((Join-Path $root 'RELEASE-NOTES.md'))).Trim()
-    } | ConvertTo-Json
+        notes = $releaseNotes
+    } | ConvertTo-Json -Compress
     $bytes = $utf8.GetBytes($manifest)
-    [IO.File]::WriteAllBytes($manifestPath, $bytes)
-    [IO.File]::WriteAllBytes("$manifestPath.sig", $rsa.SignData($bytes, 'SHA256'))
-    return @($manifestPath, "$manifestPath.sig")
+    $data = [Convert]::ToBase64String($bytes)
+    $signature = [Convert]::ToBase64String($rsa.SignData($bytes, 'SHA256'))
+    return "<!-- displaywizard-update-v1 $variant`n$data`n$signature`n-->"
 }
 
 function Build-PayloadExecutables {
@@ -105,6 +110,7 @@ try {
     Build-PayloadExecutables -Binaries $binaries -Payload $payload -Version $version -Portable
     $portable = Join-Path $output "DisplayWizard-$version-portable.zip"
     $assets = @($portable)
+    $updateRecords = @()
     $markerPath = Join-Path $payload 'DisplayWizard.portable.json'
     $marker = '{}'
     if ($updateKey) {
@@ -118,7 +124,7 @@ try {
     }
     [IO.File]::WriteAllText($markerPath, $marker, $utf8)
     Compress-Archive -LiteralPath $payload -DestinationPath $portable
-    if ($rsa) { $assets += Write-UpdateManifest $portable 'portable' }
+    if ($rsa) { $updateRecords += New-UpdateRecord $portable 'portable' }
     Remove-Item -LiteralPath $markerPath
 
     if ($Iscc) {
@@ -130,18 +136,13 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
         $setup = Join-Path $output "DisplayWizard-$version-setup.exe"
         $assets += $setup
-        if ($rsa) { $assets += Write-UpdateManifest $setup 'setup' }
+        if ($rsa) { $updateRecords += New-UpdateRecord $setup 'setup' }
     }
 
     New-Item -ItemType Directory -Force $dist | Out-Null
-    foreach ($variant in 'portable', 'setup') {
-        $manifestName = "DisplayWizard-$variant-update.json"
-        foreach ($name in $manifestName, "$manifestName.sig") {
-            $destination = Join-Path $dist $name
-            if ($assets -notcontains (Join-Path $output $name) -and [IO.File]::Exists($destination)) {
-                [IO.File]::Delete($destination)
-            }
-        }
+    if ($ReleaseNotesPath) {
+        $body = (@($releaseNotes) + $updateRecords) -join "`n`n"
+        [IO.File]::WriteAllText($ReleaseNotesPath, "$body`n", $utf8)
     }
     Copy-Item -LiteralPath $assets -Destination $dist -Force
 }

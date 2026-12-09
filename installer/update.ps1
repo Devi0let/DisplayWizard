@@ -7,7 +7,6 @@ $work = $env:DWU_WORKSPACE
 $installed = $env:DWU_PACKAGE -eq 'setup'
 $variant = if ($installed) { 'setup' } else { 'portable' }
 $markerName = if ($installed) { 'DisplayWizard.installed.json' } else { 'DisplayWizard.portable.json' }
-$manifestName = "DisplayWizard-$variant-update.json"
 $requiredFiles = @('DisplayWizard.exe', 'tools/DisplayWizard-cli.exe', $markerName)
 $packageFiles = $requiredFiles + @(
     'tools/DisplayWizard.ico', 'docs/README.md', 'docs/README.ru.md', 'docs/NOTICE.txt'
@@ -49,6 +48,22 @@ function Get-PackageName([string] $version) {
     return "DisplayWizard-$version-portable.zip"
 }
 
+function Get-EmbeddedReleaseManifest($feed, [string] $body, [string] $version) {
+    # Base64 preserves the exact signed bytes across GitHub's JSON and Markdown handling.
+    $pattern = "(?m)^<!-- displaywizard-update-v1 $variant\r?\n([A-Za-z0-9+/=]+)\r?\n([A-Za-z0-9+/=]+)\r?\n-->\r?$"
+    $records = [regex]::Matches($body, $pattern)
+    if ($records.Count -eq 0) { return }
+    if ($records.Count -ne 1) { throw 'The release contains duplicate update records.' }
+    $encodedManifest = $records[0].Groups[1].Value
+    $encodedSignature = $records[0].Groups[2].Value
+    if ($encodedManifest.Length -gt 88KB -or $encodedSignature.Length -gt 3KB) {
+        throw 'The update record is too large.'
+    }
+    $bytes = [Convert]::FromBase64String($encodedManifest)
+    $signature = [Convert]::FromBase64String($encodedSignature)
+    return Get-SignedManifest $feed $bytes $signature $version
+}
+
 function Get-Release($feed, [string] $target, [switch] $AllowCurrent) {
     $endpoint = if ($target) { "tags/v$target" } else { 'latest' }
     $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'DisplayWizard' }
@@ -67,24 +82,18 @@ function Get-Release($feed, [string] $target, [switch] $AllowCurrent) {
         return
     }
     $packageName = Get-PackageName $version
-    $assets = @{}
-    foreach ($asset in $release.assets) {
-        if ($asset.state -eq 'uploaded') { $assets[$asset.name] = $asset.size }
-    }
-    if (!$assets.ContainsKey($manifestName) -or !$assets.ContainsKey("$manifestName.sig") -or
-        !$assets.ContainsKey($packageName)) {
-        if ($target) { throw 'The selected release is missing its signed update assets.' }
+    $asset = $release.assets | Where-Object { $_.state -eq 'uploaded' -and $_.name -ceq $packageName } | Select-Object -First 1
+    if (!$asset) {
+        if ($target) { throw 'The selected release is missing its update package.' }
         return
     }
-    if ($assets[$manifestName] -gt 64KB -or $assets["$manifestName.sig"] -gt 2KB) {
-        throw 'The update manifest is too large.'
+    $manifest = Get-EmbeddedReleaseManifest $feed $release.body $version
+    if (!$manifest) {
+        if ($target) { throw 'The selected release is missing its signed update record.' }
+        return
     }
     $uri = "https://github.com/$($feed.repository)/releases/download/v$version"
-    # Read raw bytes. Text decoding before verification can change the signed content.
-    $bytes = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri "$uri/$manifestName").RawContentStream.ToArray()
-    $signature = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri "$uri/$manifestName.sig").RawContentStream.ToArray()
-    $manifest = Get-SignedManifest $feed $bytes $signature $version
-    if ($manifest.size -ne $assets[$packageName]) { throw 'The reported package size changed.' }
+    if ($manifest.size -ne $asset.size) { throw 'The reported package size changed.' }
     return @{ Manifest = $manifest; Uri = "$uri/$packageName" }
 }
 
