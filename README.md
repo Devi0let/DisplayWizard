@@ -17,6 +17,12 @@ Save a profile for work, gaming, or a single screen. Each profile remembers whic
 
 ## Screenshots
 
+### Switch profiles from the tray
+
+Click the DisplayWizard tray icon and select a profile to apply it.
+
+[![DisplayWizard tray menu with three monitor profiles](media/tray-en.png)](media/tray-en.png)
+
 ### Saved profiles
 
 [![DisplayWizard profile list with three layouts](media/profiles-en.png)](media/profiles-en.png)

@@ -17,6 +17,12 @@
 
 ## Скриншоты
 
+### Переключение из трея
+
+Нажмите на значок DisplayWizard в трее и выберите профиль, чтобы применить его.
+
+[![Меню DisplayWizard в системном трее с тремя профилями мониторов](media/tray-ru.png)](media/tray-ru.png)
+
 ### Сохранённые профили
 
 [![Список профилей DisplayWizard с тремя раскладками](media/profiles-ru.png)](media/profiles-ru.png)
