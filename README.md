@@ -1,0 +1,53 @@
+<p align="center">
+  <img src="media/displaywizard.png" width="88" height="88" alt="DisplayWizard app icon">
+</p>
+
+<h1 align="center">DisplayWizard</h1>
+
+<p align="center">Switch monitor layouts on Windows from the system tray or with a global shortcut.</p>
+
+<p align="center">
+  <a href="../../releases/latest">⬇ Download</a> ·
+  <a href="#screenshots">🖼 Screenshots</a> ·
+  <a href="../../issues/new/choose">💬 Feedback</a> ·
+  <a href="README.ru.md">🇷🇺 Русский</a>
+</p>
+
+Save a profile for work, gaming, or a single screen. Each profile remembers which monitors are on, where they sit, the main display, resolution, refresh rate, and HDR.
+
+## Screenshots
+
+| Saved profiles | Layout editor |
+| --- | --- |
+| [![Profiles for work, HDR gaming, and a single monitor](media/profiles-en.jpg)](media/profiles-en.jpg) | [![Layout editor with three monitors and per-display controls](media/editor-en.jpg)](media/editor-en.jpg) |
+
+## ⬇ Install
+
+Download a package for **64-bit Windows** from [Releases](../../releases/latest).
+
+| Package | How to start |
+| --- | --- |
+| **Installer** · `DisplayWizard-1.0.0-setup.exe` | Run Setup. It adds a Start menu shortcut and offers to start DisplayWizard with Windows. |
+| **Portable** · `DisplayWizard-1.0.0-portable.zip` | Extract the archive and open `DisplayWizard.exe`. |
+
+File checksums are listed in `SHA256SUMS.txt` alongside the downloads.
+
+## 🎛 First profile
+
+1. Arrange your monitors in Windows, then choose **Save current layout** in DisplayWizard.
+2. Edit the profile to adjust display settings, drag monitors into position, or assign a shortcut.
+3. Use the tray icon or your shortcut to apply it. Right-click a profile in the tray to edit it.
+
+The portable build stores `config.toml` next to `DisplayWizard.exe` by default. The installed build uses `%APPDATA%\DisplayWizard\config.toml`. Settings can also point to a folder containing an existing configuration.
+
+Use `--tray` to start in the system tray. Run `.\tools\DisplayWizard-cli.exe --help` for command-line options.
+
+## 💬 Feedback
+
+[Report a bug or suggest an improvement](../../issues/new/choose) in GitHub Issues.
+
+## 🛠 Build
+
+On Windows with Rust 1.95 or later, run `cargo build --release --locked`. The binaries go to `target/release`.
+
+Run `pwsh -File installer/package-release.ps1` to build a portable archive in `dist`. Pass the path to `ISCC.exe` through `-Iscc` to build the installer as well. A version tag such as `v1.0.0` triggers the GitHub Actions workflow for a draft release.
