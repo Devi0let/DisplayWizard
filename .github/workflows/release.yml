@@ -19,7 +19,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked
       - run: cargo test --locked --features portable
-      - run: ./installer/test-portable-update.ps1
+      - run: ./installer/test-update.ps1
         shell: powershell
 
       - name: Install Inno Setup

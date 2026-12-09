@@ -6,7 +6,8 @@ $app = Join-Path $testRoot 'app'
 $env:DWU_EXE = Join-Path $app 'DisplayWizard.exe'
 $env:DWU_VERSION = '1.0.0'
 $env:DWU_WORKSPACE = Join-Path $testRoot 'work'
-. "$PSScriptRoot/portable-update.ps1"
+Remove-Item Env:DWU_PACKAGE -ErrorAction SilentlyContinue
+. "$PSScriptRoot/update.ps1"
 
 function Assert($condition, [string] $message) {
     if (!$condition) { throw $message }
@@ -107,14 +108,14 @@ try {
     }
 
     $corruptArchive = $true
-    Assert-Rejected { Install-Release $feed $release $fakeParent } 'integrity check'
+    Assert-Rejected { Install-PortableRelease $feed $release $fakeParent } 'integrity check'
     Assert (![IO.File]::Exists((Join-Path $work 'prepared'))) 'Prepared a corrupt archive'
     Assert ([IO.File]::ReadAllText($env:DWU_EXE) -eq 'old') 'Changed the executable before verification'
     $corruptArchive = $false
 
     $failStartup = $true
     $rolledBack = $false
-    Install-Release $feed $release $fakeParent
+    Install-PortableRelease $feed $release $fakeParent
     Assert $rolledBack 'Failed to restart the previous version'
     foreach ($file in 'DisplayWizard.exe', 'tools/DisplayWizard-cli.exe') {
         Assert ([IO.File]::ReadAllText((Join-Path $app $file)) -eq 'old') "Failed to restore $file"
@@ -124,17 +125,103 @@ try {
     $failStartup = $false
     $rolledBack = $false
     $locked = [IO.File]::Open($env:DWU_EXE, 'Open', 'Read', 'Read')
-    try { Install-Release $feed $release $fakeParent }
+    try { Install-PortableRelease $feed $release $fakeParent }
     finally { $locked.Dispose() }
     Assert $rolledBack 'Failed to restart after a file replacement error'
     Assert ([IO.File]::ReadAllText((Join-Path $app 'tools/DisplayWizard-cli.exe')) -eq 'old') 'Left the CLI partly updated'
 
-    Install-Release $feed $release $fakeParent
+    Install-PortableRelease $feed $release $fakeParent
     Assert ([IO.File]::ReadAllText((Join-Path $app 'tools/DisplayWizard-cli.exe')) -eq 'new') 'Failed to update the CLI'
     Assert ([IO.File]::ReadAllText((Join-Path $app 'config.toml')) -eq 'keep my settings') 'Modified a user file'
     Assert ([IO.File]::ReadAllText((Join-Path $app 'config-folder.txt')) -eq 'keep my config pointer') 'Modified the config folder pointer'
     Assert (!(Get-ChildItem -LiteralPath $app -Force -Filter '.displaywizard-update*')) 'Left transaction files behind'
     Write-Output 'Portable update verification, installation and rollback passed.'
+
+    & {
+        $env:DWU_PACKAGE = 'setup'
+        $env:DWU_LOCK = Join-Path $testRoot 'installed.lock'
+        . "$PSScriptRoot/update.ps1"
+        function New-SetupFixture($version) {
+            $name = "DisplayWizard-$version-setup.exe"
+            $fixture = Join-Path $testRoot $name
+            [IO.File]::WriteAllText($fixture, $version)
+            $json = @{
+                schema = 1; repository = $feed.repository; version = $version; archive = $name
+                size = (Get-Item -LiteralPath $fixture).Length
+                sha256 = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant()
+            } | ConvertTo-Json -Compress
+            $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+            $manifest = Get-SignedManifest $feed $bytes ($rsa.SignData($bytes, 'SHA256')) $version
+            return @{ Uri = $fixture; Manifest = $manifest }
+        }
+
+        $previousSetup = New-SetupFixture '1.0.0'
+        $nextSetup = New-SetupFixture '2.0.0'
+        $runs = [Collections.Generic.List[string]]::new()
+
+        function Get-RegisteredInstallScope { return '/ALLUSERS' }
+        function Invoke-WebRequest($Uri, [switch] $UseBasicParsing, $TimeoutSec, $OutFile) {
+            [IO.File]::Copy($Uri, $OutFile, $true)
+            if ($corruptPrevious -and $Uri -eq $previousSetup.Uri) {
+                [IO.File]::AppendAllText($OutFile, 'corrupt')
+            }
+        }
+        function Get-Release($feed, [string] $target, [switch] $AllowCurrent) {
+            Assert ($AllowCurrent -and $target -eq '1.0.0') 'Requested the wrong recovery version'
+            return $previousSetup
+        }
+        function Invoke-VerifiedSetup($path, $manifest, $scope) {
+            Assert ($scope -eq '/ALLUSERS') 'Changed installation scope'
+            Assert ([IO.File]::Exists((Join-Path $work 'prepared'))) 'Ran Setup before preparation'
+            $runs.Add($manifest.version)
+            if ($manifest.version -eq '2.0.0' -and $setupExit -eq 2) { return 2 }
+            [IO.File]::WriteAllText($env:DWU_EXE, $manifest.version)
+            if ($manifest.version -eq '2.0.0') { return $setupExit }
+            return 0
+        }
+        function Start-DisplayWizard($ready, $rollback) {
+            $version = [IO.File]::ReadAllText($env:DWU_EXE)
+            Assert ($version -eq $(if ($rollback) { '1.0.0' } else { '2.0.0' })) 'Restarted the wrong installed version'
+            $process = [pscustomobject]@{ HasExited = $false }
+            $process | Add-Member -MemberType ScriptMethod -Name Dispose -Value {}
+            if (!$rollback -and $badSetupStartup) {
+                $process.HasExited = $true
+            } else {
+                [IO.File]::WriteAllText($ready, $version)
+            }
+            return $process
+        }
+
+        [IO.File]::WriteAllText($env:DWU_EXE, '1.0.0')
+        [IO.File]::Delete((Join-Path $work 'prepared'))
+        $corruptPrevious = $true
+        Assert-Rejected { Install-SetupRelease $feed $nextSetup $fakeParent } 'integrity check'
+        Assert (![IO.File]::Exists((Join-Path $work 'prepared'))) 'Closed the app without a verified recovery installer'
+        $corruptPrevious = $false
+
+        $setupExit = 2
+        $badSetupStartup = $false
+        Install-SetupRelease $feed $nextSetup $fakeParent
+        Assert (($runs -join ',') -eq '2.0.0') 'Reran Setup after cancellation before installation'
+        $runs.Clear()
+
+        $setupExit = 5
+        Install-SetupRelease $feed $nextSetup $fakeParent
+        Assert (($runs -join ',') -eq '2.0.0,1.0.0') 'Failed to recover after Setup failed'
+        $runs.Clear()
+
+        $setupExit = 0
+        $badSetupStartup = $true
+        Install-SetupRelease $feed $nextSetup $fakeParent
+        Assert (($runs -join ',') -eq '2.0.0,1.0.0') 'Failed to recover after the installed app failed to start'
+        $runs.Clear()
+
+        $badSetupStartup = $false
+        Install-SetupRelease $feed $nextSetup $fakeParent
+        Assert (($runs -join ',') -eq '2.0.0') 'Failed to install the approved Setup'
+        Assert ([IO.File]::ReadAllText((Join-Path $app 'config.toml')) -eq 'keep my settings') 'Modified a user file'
+        Write-Output 'Installed update verification, cancellation, installation and rollback passed.'
+    }
 }
 finally {
     $rsa.Dispose()

@@ -69,7 +69,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\DisplayWizard.exe"; Tasks: de
 ; Use the existing registry value shared with the in-app autostart setting.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
     ValueName: "DisplayWizard"; ValueData: """{app}\DisplayWizard.exe"" --tray"; \
-    Tasks: startup; Flags: uninsdeletevalue
+    Tasks: startup; Flags: uninsdeletevalue; Check: not IsAutomaticUpdate
 
 [Run]
 Filename: "{app}\DisplayWizard.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; \
@@ -79,6 +79,19 @@ Filename: "{app}\DisplayWizard.exe"; Description: "{cm:LaunchProgram,{#AppName}}
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im DisplayWizard.exe"; Flags: runhidden skipifdoesntexist; RunOnceId: "StopDisplayWizard"
 
 [Code]
+function IsAutomaticUpdate: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/DWUPDATE') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
 // Profiles are user data, so removing them is a question, not a side effect of uninstalling.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var

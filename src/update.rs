@@ -8,13 +8,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{ensure, Context, Result};
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
-const MARKER: &str = "DisplayWizard.portable.json";
+const MARKER: &str = if cfg!(feature = "portable") {
+    "DisplayWizard.portable.json"
+} else {
+    "DisplayWizard.installed.json"
+};
+const PACKAGE: &str = if cfg!(feature = "portable") {
+    "portable"
+} else {
+    "setup"
+};
 const WORKSPACE: &str = "DWU_WORKSPACE";
-const SCRIPT: &str = include_str!("../installer/portable-update.ps1");
+const SCRIPT: &str = include_str!("../installer/update.ps1");
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone)]
-pub(crate) struct Portable {
+pub(crate) struct Updater {
     executable: PathBuf,
     pub configured: bool,
 }
@@ -24,11 +33,8 @@ pub(crate) struct Release {
     pub notes: String,
 }
 
-impl Portable {
+impl Updater {
     pub fn detect() -> Option<Self> {
-        if !cfg!(feature = "portable") {
-            return None;
-        }
         let executable = env::current_exe().ok()?;
         let name = executable.file_name()?.to_str()?;
         if !name.eq_ignore_ascii_case("DisplayWizard.exe") {
@@ -76,14 +82,20 @@ impl Portable {
             .env("DWU_SCRIPT", SCRIPT)
             .env("DWU_MODE", mode)
             .env("DWU_EXE", &self.executable)
+            .env("DWU_PACKAGE", PACKAGE)
+            .env_remove("DWU_LOCK")
             .env("DWU_VERSION", VERSION)
             .env("DWU_PID", std::process::id().to_string())
             .env("DWU_TARGET", version.unwrap_or_default())
             .env_remove(WORKSPACE);
         if let Some(workspace) = workspace {
             command.env(WORKSPACE, workspace);
+            if !cfg!(feature = "portable") {
+                let lock = lock_path(&self.executable).context("LocalAppData is missing")?;
+                command.env("DWU_LOCK", lock);
+            }
         }
-        let result = command.output().context("Starting the portable updater")?;
+        let result = command.output().context("Starting the updater")?;
         ensure!(
             result.status.success(),
             "{}",
@@ -116,16 +128,22 @@ pub(crate) fn acknowledge_start() {
 }
 
 pub(crate) fn install_in_progress() -> bool {
-    if !cfg!(feature = "portable")
-        || env::var_os("DWU_READY").is_some()
-        || env::var_os("DWU_ROLLBACK").is_some()
-    {
+    if env::var_os("DWU_READY").is_some() || env::var_os("DWU_ROLLBACK").is_some() {
         return false;
     }
     let Ok(exe) = env::current_exe() else {
         return false;
     };
-    let lock = exe.with_file_name(".displaywizard-update.lock");
     // The helper opens this file without sharing while it owns the handoff.
-    fs::File::open(lock).is_err_and(|error| error.raw_os_error() == Some(32))
+    lock_path(&exe).is_some_and(|lock| {
+        fs::File::open(lock).is_err_and(|error| error.raw_os_error() == Some(32))
+    })
+}
+
+fn lock_path(exe: &Path) -> Option<PathBuf> {
+    if cfg!(feature = "portable") {
+        return Some(exe.with_file_name(".displaywizard-update.lock"));
+    }
+    let local_app_data = env::var_os("LOCALAPPDATA")?;
+    Some(PathBuf::from(local_app_data).join(r"DisplayWizard\update.lock"))
 }

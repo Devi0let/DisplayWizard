@@ -25,7 +25,7 @@ jobs:
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked
       - run: cargo test --locked --features portable
-      - run: ./installer/test-portable-update.ps1
+      - run: ./installer/test-update.ps1
         shell: powershell
       - run: ./installer/package-release.ps1
       - uses: actions/upload-artifact@v4

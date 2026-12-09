@@ -4,8 +4,10 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $root = [IO.Path]::GetDirectoryName($env:DWU_EXE)
 $work = $env:DWU_WORKSPACE
-$markerName = 'DisplayWizard.portable.json'
-$manifestName = 'DisplayWizard-portable-update.json'
+$installed = $env:DWU_PACKAGE -eq 'setup'
+$variant = if ($installed) { 'setup' } else { 'portable' }
+$markerName = if ($installed) { 'DisplayWizard.installed.json' } else { 'DisplayWizard.portable.json' }
+$manifestName = "DisplayWizard-$variant-update.json"
 $requiredFiles = @('DisplayWizard.exe', 'tools/DisplayWizard-cli.exe', $markerName)
 $packageFiles = $requiredFiles + @(
     'tools/DisplayWizard.ico', 'docs/README.md', 'docs/README.ru.md', 'docs/NOTICE.txt'
@@ -16,7 +18,7 @@ function Get-Feed($directory) {
     if ($feed.repository -cnotmatch '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$' -or
         ($feed.repository.Split('/')[-1] -in '.', '..') -or
         $feed.publicKey -cnotmatch '^<RSAKeyValue><Modulus>[A-Za-z0-9+/=]+</Modulus><Exponent>[A-Za-z0-9+/=]+</Exponent></RSAKeyValue>$') {
-        throw 'Invalid portable update configuration.'
+        throw 'Invalid update configuration.'
     }
     return $feed
 }
@@ -27,22 +29,27 @@ function Get-SignedManifest($feed, [byte[]] $bytes, [byte[]] $signature, [string
         $rsa.PersistKeyInCsp = $false
         $rsa.FromXmlString($feed.publicKey)
         if ($rsa.KeySize -lt 2048 -or !$rsa.VerifyData($bytes, 'SHA256', $signature)) {
-            throw 'The portable update signature is invalid.'
+            throw 'The update signature is invalid.'
         }
     }
     finally { $rsa.Dispose() }
     $manifest = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
     if ($manifest.schema -ne 1 -or $manifest.repository -cne $feed.repository -or
         $manifest.version -cne $version -or
-        $manifest.archive -cne "DisplayWizard-$version-portable.zip" -or
+        $manifest.archive -cne (Get-PackageName $version) -or
         $manifest.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
         $manifest.size -le 0 -or $manifest.size -gt 100MB) {
-        throw 'The signed portable update manifest does not describe the selected release.'
+        throw 'The signed update manifest does not describe the selected release.'
     }
     return $manifest
 }
 
-function Get-Release($feed, [string] $target) {
+function Get-PackageName([string] $version) {
+    if ($installed) { return "DisplayWizard-$version-setup.exe" }
+    return "DisplayWizard-$version-portable.zip"
+}
+
+function Get-Release($feed, [string] $target, [switch] $AllowCurrent) {
     $endpoint = if ($target) { "tags/v$target" } else { 'latest' }
     $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'DisplayWizard' }
     $release = Invoke-RestMethod -UseBasicParsing -TimeoutSec 20 -Headers $headers `
@@ -52,18 +59,21 @@ function Get-Release($feed, [string] $target) {
         return
     }
     $version = $Matches[1]
-    if ([version]$version -le [version]$env:DWU_VERSION -or ($target -and $version -cne $target)) {
+    $current = [version]$env:DWU_VERSION
+    if ([version]$version -lt $current -or
+        ([version]$version -eq $current -and !$AllowCurrent) -or
+        ($target -and $version -cne $target)) {
         if ($target) { throw 'The selected release is no longer an update.' }
         return
     }
-    $zipName = "DisplayWizard-$version-portable.zip"
+    $packageName = Get-PackageName $version
     $assets = @{}
     foreach ($asset in $release.assets) {
         if ($asset.state -eq 'uploaded') { $assets[$asset.name] = $asset.size }
     }
     if (!$assets.ContainsKey($manifestName) -or !$assets.ContainsKey("$manifestName.sig") -or
-        !$assets.ContainsKey($zipName)) {
-        if ($target) { throw 'The selected release is missing its signed portable update assets.' }
+        !$assets.ContainsKey($packageName)) {
+        if ($target) { throw 'The selected release is missing its signed update assets.' }
         return
     }
     if ($assets[$manifestName] -gt 64KB -or $assets["$manifestName.sig"] -gt 2KB) {
@@ -74,8 +84,8 @@ function Get-Release($feed, [string] $target) {
     $bytes = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri "$uri/$manifestName").RawContentStream.ToArray()
     $signature = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri "$uri/$manifestName.sig").RawContentStream.ToArray()
     $manifest = Get-SignedManifest $feed $bytes $signature $version
-    if ($manifest.size -ne $assets[$zipName]) { throw 'The reported archive size changed.' }
-    return @{ Manifest = $manifest; Uri = "$uri/$zipName" }
+    if ($manifest.size -ne $assets[$packageName]) { throw 'The reported package size changed.' }
+    return @{ Manifest = $manifest; Uri = "$uri/$packageName" }
 }
 
 function Expand-Package($archive, $directory) {
@@ -161,14 +171,48 @@ function Start-DisplayWizard($ready, $rollback) {
     return [Diagnostics.Process]::Start($info)
 }
 
-function Install-Release($feed, $release, $parent) {
+function Save-Package($release) {
     $manifest = $release.Manifest
     $archive = Join-Path $work $manifest.archive
     Invoke-WebRequest -UseBasicParsing -TimeoutSec 90 -Uri $release.Uri -OutFile $archive
     if ((Get-Item -LiteralPath $archive).Length -ne $manifest.size -or
         (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $manifest.sha256) {
-        throw 'The portable archive failed its SHA-256 integrity check.'
+        throw 'The update package failed its SHA-256 integrity check.'
     }
+    return $archive
+}
+
+function Wait-ForHandoff($parent) {
+    $go = Join-Path $work 'go'
+    [IO.File]::WriteAllText((Join-Path $work 'prepared'), '')
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while (![IO.File]::Exists($go)) {
+        if ($parent.HasExited) { return $false }
+        if ($wait.Elapsed.TotalMinutes -gt 15) { throw 'The program did not confirm the restart.' }
+        Start-Sleep -Milliseconds 100
+    }
+    if (!$parent.WaitForExit(30000)) { throw 'DisplayWizard did not close in time.' }
+    return $true
+}
+
+function Confirm-Startup($process, $ready, $version) {
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while (!$process.HasExited -and $wait.Elapsed.TotalSeconds -lt 30) {
+        if ([IO.File]::Exists($ready) -and [IO.File]::ReadAllText($ready) -ceq $version) { return }
+        Start-Sleep -Milliseconds 100
+    }
+    throw 'The updated DisplayWizard did not confirm startup.'
+}
+
+function Stop-Replacement($process) {
+    if ($process -and !$process.HasExited) {
+        $process.Kill()
+        if (!$process.WaitForExit(10000)) { throw 'The new process did not stop.' }
+    }
+}
+
+function Install-PortableRelease($feed, $release, $parent) {
+    $archive = Save-Package $release
 
     $stage = Join-Path $root ('.displaywizard-update-' + [guid]::NewGuid().ToString('N'))
     $payload = Join-Path $stage 'payload'
@@ -200,15 +244,7 @@ function Install-Release($feed, $release, $parent) {
                 [IO.File]::Copy($destination, $original)
             }
         }
-        $go = Join-Path $work 'go'
-        [IO.File]::WriteAllText((Join-Path $work 'prepared'), '')
-        $wait = [Diagnostics.Stopwatch]::StartNew()
-        while (![IO.File]::Exists($go)) {
-            if ($parent.HasExited) { return }
-            if ($wait.Elapsed.TotalMinutes -gt 15) { throw 'The program did not confirm the restart.' }
-            Start-Sleep -Milliseconds 100
-        }
-        if (!$parent.WaitForExit(30000)) { throw 'DisplayWizard did not close in time.' }
+        if (!(Wait-ForHandoff $parent)) { return }
 
         try {
             foreach ($file in $files) {
@@ -217,22 +253,12 @@ function Install-Release($feed, $release, $parent) {
             }
             $ready = Join-Path $work 'ready'
             $replacement = Start-DisplayWizard $ready $null
-            $wait.Restart()
-            while (!$replacement.HasExited -and $wait.Elapsed.TotalSeconds -lt 30) {
-                if ([IO.File]::Exists($ready) -and [IO.File]::ReadAllText($ready) -ceq $manifest.version) {
-                    return
-                }
-                Start-Sleep -Milliseconds 100
-            }
-            throw 'The updated DisplayWizard did not confirm startup.'
+            Confirm-Startup $replacement $ready $release.Manifest.version
         }
         catch {
             $reason = $_.Exception.Message
             try {
-                if ($replacement -and !$replacement.HasExited) {
-                    $replacement.Kill()
-                    if (!$replacement.WaitForExit(10000)) { throw 'The new process did not stop.' }
-                }
+                Stop-Replacement $replacement
                 for ($i = $changed.Count - 1; $i -ge 0; $i--) {
                     $file = $changed[$i]
                     $original = Join-Path $backup $file
@@ -265,6 +291,102 @@ function Install-Release($feed, $release, $parent) {
     }
 }
 
+function Get-RegisteredInstallScope {
+    $uninstallKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7C6F1E4A-9C2D-4E6B-9A4F-3A2B5D8E1F07}_is1'
+    $directory = [IO.Path]::GetFullPath($root).TrimEnd('\')
+    $scopes = @(
+        foreach ($hive in 'CurrentUser', 'LocalMachine') {
+            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, 'Registry64')
+            try {
+                $entry = $base.OpenSubKey($uninstallKey)
+                if ($entry) {
+                    try {
+                        $location = $entry.GetValue('InstallLocation', '')
+                        if ($location -and [IO.Path]::GetFullPath($location).TrimEnd('\') -ieq $directory) {
+                            if ($hive -eq 'LocalMachine') { '/ALLUSERS' } else { '/CURRENTUSER' }
+                        }
+                    }
+                    finally { $entry.Dispose() }
+                }
+            }
+            finally { $base.Dispose() }
+        }
+    )
+    if ($scopes.Count -ne 1) { throw 'Could not identify the registered DisplayWizard installation.' }
+    return $scopes[0]
+}
+
+function Invoke-VerifiedSetup($path, $manifest, $scope) {
+    # Keep the verified file locked against writes/deletion until Setup exits, including elevation.
+    $handle = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+    try {
+        if ($handle.Length -ne $manifest.size -or
+            (Get-FileHash -InputStream $handle -Algorithm SHA256).Hash -ine $manifest.sha256) {
+            throw 'The verified Setup file changed before launch.'
+        }
+        # Double any trailing slashes before the closing quote in the Windows command line.
+        $directory = $root -replace '(\\+)$', '$1$1'
+        $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /RESTARTEXITCODE=20 /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DWUPDATE $scope /DIR=`"$directory`""
+        $info = [Diagnostics.ProcessStartInfo]::new($path, $arguments)
+        $info.WorkingDirectory = $work
+        $info.UseShellExecute = $true
+        $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+        if ($scope -eq '/ALLUSERS') { $info.Verb = 'runas' }
+        $setup = [Diagnostics.Process]::Start($info)
+        try {
+            $setup.WaitForExit()
+            return $setup.ExitCode
+        }
+        finally { $setup.Dispose() }
+    }
+    finally { $handle.Dispose() }
+}
+
+function Install-SetupRelease($feed, $release, $parent) {
+    $scope = Get-RegisteredInstallScope
+    $archive = Save-Package $release
+    # Have the signed installer for this version on hand before closing the running app.
+    $previous = Get-Release $feed $env:DWU_VERSION -AllowCurrent
+    $previousArchive = Save-Package $previous
+    $lockPath = $env:DWU_LOCK
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($lockPath)) | Out-Null
+    $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+    $replacement = $null
+    $restored = $null
+    $setupChangedFiles = $false
+    try {
+        if (!(Wait-ForHandoff $parent)) { return }
+        try {
+            $exitCode = Invoke-VerifiedSetup $archive $release.Manifest $scope
+            # These Inno Setup exit codes stop before setup starts modifying the installation.
+            $setupChangedFiles = $exitCode -notin 1, 2, 7, 8
+            if ($exitCode -ne 0) { throw "Setup exited with code $exitCode." }
+            $ready = Join-Path $work 'ready'
+            $replacement = Start-DisplayWizard $ready $null
+            Confirm-Startup $replacement $ready $release.Manifest.version
+        }
+        catch {
+            $reason = $_.Exception.Message
+            try {
+                Stop-Replacement $replacement
+                if ($setupChangedFiles) {
+                    $rollbackCode = Invoke-VerifiedSetup $previousArchive $previous.Manifest $scope
+                    if ($rollbackCode -ne 0) { throw "Previous Setup exited with code $rollbackCode." }
+                }
+                $ready = Join-Path $work 'restored'
+                $restored = Start-DisplayWizard $ready $reason
+                Confirm-Startup $restored $ready $previous.Manifest.version
+            }
+            catch { throw "Update failed: $reason. Recovery failed: $($_.Exception.Message)" }
+        }
+    }
+    finally {
+        if ($replacement) { $replacement.Dispose() }
+        if ($restored) { $restored.Dispose() }
+        $lock.Dispose()
+    }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $parent = $null
@@ -281,7 +403,11 @@ try {
         $parent = [Diagnostics.Process]::GetProcessById([int]$env:DWU_PID)
         $null = $parent.Handle
         $release = Get-Release $feed $env:DWU_TARGET
-        Install-Release $feed $release $parent
+        if ($installed) {
+            Install-SetupRelease $feed $release $parent
+        } else {
+            Install-PortableRelease $feed $release $parent
+        }
     } else {
         throw 'Unknown updater mode.'
     }

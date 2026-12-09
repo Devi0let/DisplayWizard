@@ -12,11 +12,30 @@ if ($ReleaseTag -and !$updateKey) {
     throw 'Set the DISPLAYWIZARD_UPDATE_KEY repository secret before building a tagged release.'
 }
 if ($updateKey -and $RepositoryUrl -cnotmatch '^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)/?$') {
-    throw 'Signed portable updates require a public GitHub repository URL.'
+    throw 'Signed updates require a public GitHub repository URL.'
 }
 $repository = if ($updateKey) { $Matches[1] }
 $root = Split-Path $PSScriptRoot -Parent
 $originalEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$rsa = $null
+$utf8 = [Text.UTF8Encoding]::new($false)
+
+function Write-UpdateManifest($artifact, $variant) {
+    $manifestPath = Join-Path $output "DisplayWizard-$variant-update.json"
+    $manifest = [ordered]@{
+        schema = 1
+        repository = $repository
+        version = $version
+        archive = Split-Path $artifact -Leaf
+        size = (Get-Item -LiteralPath $artifact).Length
+        sha256 = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
+        notes = ([IO.File]::ReadAllText((Join-Path $root 'RELEASE-NOTES.md'))).Trim()
+    } | ConvertTo-Json
+    $bytes = $utf8.GetBytes($manifest)
+    [IO.File]::WriteAllBytes($manifestPath, $bytes)
+    [IO.File]::WriteAllBytes("$manifestPath.sig", $rsa.SignData($bytes, 'SHA256'))
+    return @($manifestPath, "$manifestPath.sig")
+}
 
 function Build-PayloadExecutables {
     param([string] $Binaries, [string] $Payload, [string] $Version, [switch] $Portable)
@@ -46,7 +65,7 @@ try {
         throw "Tag $ReleaseTag must match manifest version v$version"
     }
     if ($updateKey -and $version -cnotmatch '^\d+\.\d+\.\d+$') {
-        throw 'Portable updates require a stable major.minor.patch version.'
+        throw 'Updates require a stable major.minor.patch version.'
     }
 
     $rustRoot = rustc --print sysroot
@@ -87,60 +106,47 @@ try {
     $portable = Join-Path $output "DisplayWizard-$version-portable.zip"
     $assets = @($portable)
     $markerPath = Join-Path $payload 'DisplayWizard.portable.json'
-    $manifestName = 'DisplayWizard-portable-update.json'
-    $manifestPath = Join-Path $output $manifestName
-    $utf8 = [Text.UTF8Encoding]::new($false)
+    $marker = '{}'
     if ($updateKey) {
         $rsa = [Security.Cryptography.RSACryptoServiceProvider]::new()
-        try {
-            $rsa.PersistKeyInCsp = $false
-            $rsa.FromXmlString($updateKey)
-            if ($rsa.KeySize -lt 2048 -or $rsa.PublicOnly) {
-                throw 'The update signing secret must contain an RSA private key of at least 2048 bits.'
-            }
-            $marker = @{ repository = $repository; publicKey = $rsa.ToXmlString($false) } | ConvertTo-Json -Compress
-            [IO.File]::WriteAllText($markerPath, $marker, $utf8)
-            Compress-Archive -LiteralPath $payload -DestinationPath $portable
-            $manifest = [ordered]@{
-                schema = 1
-                repository = $repository
-                version = $version
-                archive = Split-Path $portable -Leaf
-                size = (Get-Item -LiteralPath $portable).Length
-                sha256 = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash.ToLowerInvariant()
-                notes = ([IO.File]::ReadAllText((Join-Path $root 'RELEASE-NOTES.md'))).Trim()
-            } | ConvertTo-Json
-            $bytes = $utf8.GetBytes($manifest)
-            [IO.File]::WriteAllBytes($manifestPath, $bytes)
-            [IO.File]::WriteAllBytes("$manifestPath.sig", $rsa.SignData($bytes, 'SHA256'))
-            $assets += $manifestPath, "$manifestPath.sig"
+        $rsa.PersistKeyInCsp = $false
+        $rsa.FromXmlString($updateKey)
+        if ($rsa.KeySize -lt 2048 -or $rsa.PublicOnly) {
+            throw 'The update signing secret must contain an RSA private key of at least 2048 bits.'
         }
-        finally { $rsa.Dispose() }
-    } else {
-        [IO.File]::WriteAllText($markerPath, '{}', $utf8)
-        Compress-Archive -LiteralPath $payload -DestinationPath $portable
+        $marker = @{ repository = $repository; publicKey = $rsa.ToXmlString($false) } | ConvertTo-Json -Compress
     }
+    [IO.File]::WriteAllText($markerPath, $marker, $utf8)
+    Compress-Archive -LiteralPath $payload -DestinationPath $portable
+    if ($rsa) { $assets += Write-UpdateManifest $portable 'portable' }
     Remove-Item -LiteralPath $markerPath
 
     if ($Iscc) {
         Build-PayloadExecutables -Binaries $binaries -Payload $payload -Version $version
+        [IO.File]::WriteAllText((Join-Path $payload 'DisplayWizard.installed.json'), $marker, $utf8)
         $defines = @("/DAppVersion=$version", "/DPayload=$payload", "/DOutputDir=$output")
         if ($RepositoryUrl) { $defines += "/DAppUrl=$RepositoryUrl" }
         & $Iscc @defines (Join-Path $PSScriptRoot 'DisplayWizard.iss')
         if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
-        $assets += Join-Path $output "DisplayWizard-$version-setup.exe"
+        $setup = Join-Path $output "DisplayWizard-$version-setup.exe"
+        $assets += $setup
+        if ($rsa) { $assets += Write-UpdateManifest $setup 'setup' }
     }
 
     New-Item -ItemType Directory -Force $dist | Out-Null
-    if (!$updateKey) {
+    foreach ($variant in 'portable', 'setup') {
+        $manifestName = "DisplayWizard-$variant-update.json"
         foreach ($name in $manifestName, "$manifestName.sig") {
-            $stale = Join-Path $dist $name
-            if ([IO.File]::Exists($stale)) { [IO.File]::Delete($stale) }
+            $destination = Join-Path $dist $name
+            if ($assets -notcontains (Join-Path $output $name) -and [IO.File]::Exists($destination)) {
+                [IO.File]::Delete($destination)
+            }
         }
     }
     Copy-Item -LiteralPath $assets -Destination $dist -Force
 }
 finally {
+    if ($rsa) { $rsa.Dispose() }
     $env:CARGO_ENCODED_RUSTFLAGS = $originalEncodedFlags
     Pop-Location
 }

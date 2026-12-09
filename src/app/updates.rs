@@ -9,10 +9,10 @@ use super::events::{push, Wake};
 use super::widgets::card;
 use super::{Action, App, View};
 use crate::i18n::tr;
-use crate::update::{self, Portable, Release};
+use crate::update::{self, Release, Updater};
 
 pub(super) struct Updates {
-    portable: Portable,
+    updater: Updater,
     state: State,
 }
 
@@ -30,15 +30,15 @@ enum State {
 
 impl Updates {
     pub fn new() -> Option<Self> {
-        let portable = Portable::detect()?;
+        let updater = Updater::detect()?;
         let state = match std::env::var("DWU_ROLLBACK") {
             Ok(reason) => {
-                crate::logline!("portable update rolled back: {reason}");
+                crate::logline!("update rolled back: {reason}");
                 State::RolledBack
             }
             Err(_) => State::Idle,
         };
-        Some(Self { portable, state })
+        Some(Self { updater, state })
     }
 
     fn busy(&self) -> bool {
@@ -89,16 +89,16 @@ impl App {
         let Some(updates) = self
             .updates
             .as_mut()
-            .filter(|updates| updates.portable.configured && !updates.busy())
+            .filter(|updates| updates.updater.configured && !updates.busy())
         else {
             return;
         };
-        let portable = updates.portable.clone();
+        let updater = updates.updater.clone();
         let queue = self.queue.clone();
         let ctx = ctx.clone();
         updates.state = State::Checking;
         if let Err(error) = thread::Builder::new().spawn(move || {
-            push(&queue, Wake::UpdateChecked(portable.check()));
+            push(&queue, Wake::UpdateChecked(updater.check()));
             ctx.request_repaint();
         }) {
             updates.state = State::CheckFailed(error.to_string());
@@ -111,7 +111,7 @@ impl App {
                 Ok(Some(release)) => State::Available(release),
                 Ok(None) => State::Current,
                 Err(error) => {
-                    crate::logline!("portable update check failed: {error:#}");
+                    crate::logline!("update check failed: {error:#}");
                     State::CheckFailed(error.to_string())
                 }
             };
@@ -141,14 +141,14 @@ impl App {
                 return;
             }
         };
-        let portable = updates.portable.clone();
+        let updater = updates.updater.clone();
         let version = release.version.clone();
         let work = workspace.clone();
         let queue = self.queue.clone();
         let ctx = ctx.clone();
         updates.state = State::Preparing(workspace.clone());
         if let Err(error) = thread::Builder::new().spawn(move || {
-            let result = portable.install(&version, &work);
+            let result = updater.install(&version, &work);
             let _ = fs::remove_dir_all(&work);
             push(&queue, Wake::UpdateFinished(result));
             ctx.request_repaint();
@@ -163,7 +163,7 @@ impl App {
             updates.state = match result {
                 Ok(()) => State::Idle,
                 Err(error) => {
-                    crate::logline!("portable update failed: {error:#}");
+                    crate::logline!("update failed: {error:#}");
                     State::InstallFailed(error.to_string())
                 }
             };
@@ -190,7 +190,7 @@ impl App {
             if settings {
                 ui.label(format!("{} {}", tr("Version", "Версия"), update::VERSION));
             }
-            if !updates.portable.configured {
+            if !updates.updater.configured {
                 ui.label(tr(
                     "Update source is not configured",
                     "Источник обновлений не настроен",

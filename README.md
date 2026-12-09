@@ -40,7 +40,9 @@ Download a package for **64-bit Windows** from [Releases](https://github.com/Dev
 | **Installer** · `DisplayWizard-<version>-setup.exe` | Run Setup. It adds a Start menu shortcut and offers to start DisplayWizard with Windows. |
 | **Portable** · `DisplayWizard-<version>-portable.zip` | Extract the archive and open `DisplayWizard.exe`. |
 
-Starting with 1.1.0, the portable build from GitHub Releases checks for updates at startup. Choose **Yes, update** to install and reopen DisplayWizard with your existing configuration. In Settings, clear **Check for updates automatically** to turn off startup checks, or use **Check for updates** to check manually. To upgrade from 1.0.0, exit DisplayWizard and extract the 1.1.0 portable archive into the existing folder once.
+Starting with 1.1.0, both packages from GitHub Releases check for updates at startup. Choose **Yes, update** to install and reopen DisplayWizard with your existing configuration. In Settings, clear **Check for updates automatically** to turn off startup checks, or use **Check for updates** to check manually. Windows may ask for administrator approval when updating an installation for all users.
+
+To upgrade from 1.0.0, install the matching 1.1.0 package once. Run Setup for an installed copy, or exit DisplayWizard and extract the new portable archive into the existing folder.
 
 ## 🎛 First profile
 
@@ -76,4 +78,4 @@ try {
 }
 ```
 
-Save the XML as the Actions repository secret `DISPLAYWIZARD_UPDATE_KEY`. Store a private backup and reuse the same key for future releases so that existing portable builds can verify them. Push a stable tag matching `Cargo.toml`, such as `v1.1.0`. GitHub Actions creates a draft with the packages, signed manifest, and detached signature. Publish it as a stable release to make it visible to the updater.
+Save the XML as the Actions repository secret `DISPLAYWIZARD_UPDATE_KEY`. Store a private backup and reuse the same key for future releases. Push a stable tag matching `Cargo.toml`, such as `v1.1.0`. GitHub Actions creates a draft with both packages and a signed manifest for each. Publish it as a stable release. Keep published Setup files and manifests available so installed copies can restore their previous version if an update fails.
