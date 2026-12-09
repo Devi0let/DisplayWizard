@@ -62,20 +62,4 @@ Use `--tray` to start in the system tray. Run `.\tools\DisplayWizard-cli.exe --h
 
 On Windows with Rust 1.95 or later, run `cargo build --release --locked`. The binaries go to `target/release`.
 
-Run `pwsh -File installer/package-release.ps1` to build a local portable archive in `dist`. Pass the path to `ISCC.exe` through `-Iscc` to build the installer as well. Local builds without a signing key have no update source.
-
-### Publish a release
-
-Create an RSA signing key once. Run this outside the repository to keep the private key out of Git.
-
-```powershell
-$releaseKey = [Security.Cryptography.RSACryptoServiceProvider]::new(3072)
-try {
-    $releaseKey.PersistKeyInCsp = $false
-    [IO.File]::WriteAllText((Join-Path $PWD 'displaywizard-update-key.xml'), $releaseKey.ToXmlString($true))
-} finally {
-    $releaseKey.Dispose()
-}
-```
-
-Save the XML as the Actions repository secret `DISPLAYWIZARD_UPDATE_KEY`. Store a private backup and reuse the same key for future releases. Push a stable tag matching `Cargo.toml`, such as `v1.1.0`. GitHub Actions creates a draft with both packages and a signed manifest for each. Publish it as a stable release. Keep published Setup files and manifests available so installed copies can restore their previous version if an update fails.
+Run `pwsh -File installer/package-release.ps1` to build a local portable archive in `dist`. Pass the path to `ISCC.exe` through `-Iscc` to build the installer as well.
