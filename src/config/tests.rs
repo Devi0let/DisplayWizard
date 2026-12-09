@@ -2,6 +2,18 @@ use super::storage::select_folder_at;
 use super::*;
 
 #[test]
+fn automatic_update_checks_default_on_and_respect_a_saved_opt_out() {
+    let existing: Config = toml::from_str("[settings]\nshow_hotkey_hints = false").unwrap();
+    assert!(existing.settings.check_updates_automatically);
+
+    let mut opted_out = existing;
+    opted_out.settings.check_updates_automatically = false;
+    let saved = toml::to_string(&opted_out).unwrap();
+    let reloaded: Config = toml::from_str(&saved).unwrap();
+    assert!(!reloaded.settings.check_updates_automatically);
+}
+
+#[test]
 fn heals_driver_reinstall_only_for_an_unambiguous_monitor() {
     let old = r"\\?\DISPLAY#MSI3CF1#5&225d6f95&0&UID184576#{guid}";
     let new = r"\\?\DISPLAY#MSI3CF1#5&225d6f95&1&UID184576#{guid}";

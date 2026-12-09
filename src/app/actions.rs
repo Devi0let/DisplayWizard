@@ -192,6 +192,10 @@ impl App {
                 ),
             },
             Action::RevealConfig => self.open_config(ctx),
+            Action::CheckUpdates => self.check_updates(ctx),
+            Action::InstallUpdate => self.install_update(ctx),
+            Action::DeferUpdate => self.defer_update(),
+            Action::DismissUpdateStatus => self.dismiss_update_status(),
         }
     }
 

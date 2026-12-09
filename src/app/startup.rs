@@ -29,6 +29,10 @@ pub fn launch(open_by_default: bool) -> Result<()> {
         return crate::cli::run(&commands);
     }
 
+    if crate::update::install_in_progress() {
+        return Ok(());
+    }
+
     // A second tray icon would be confusing, and both instances would fight over hotkeys - so
     // hand the request over to the instance that is already running and step aside.
     let Some(_guard) = crate::winutil::single_instance() else {
@@ -180,6 +184,8 @@ impl App {
             main_open: false,
             sync_taskbar_on_show: false,
             quit: false,
+            updates: super::updates::Updates::new(),
+            update_startup: true,
             main_bounds: None,
             automatic_main_size: None,
             snapshot: false,

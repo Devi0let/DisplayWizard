@@ -45,7 +45,22 @@ impl App {
                 &theme,
                 actions,
             );
+            if self.updates.is_some()
+                && check_row(
+                    ui,
+                    &mut self.config.settings.check_updates_automatically,
+                    tr(
+                        "Check for updates automatically",
+                        "Проверять обновления автоматически",
+                    ),
+                    &theme,
+                )
+            {
+                actions.push(Action::SaveConfig);
+            }
         });
+
+        self.updates_ui(ui, actions, true);
 
         card(&theme, 16).show(ui, |ui| {
             ui.set_min_width(ui.available_width());

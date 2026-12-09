@@ -19,6 +19,8 @@ pub(super) enum Wake {
     /// A monitor came or went, the machine woke up, or the mode changed. The string says which.
     DisplaysChanged(&'static str),
     FolderChosen(Result<Option<PathBuf>>),
+    UpdateChecked(Result<Option<crate::update::Release>>),
+    UpdateFinished(Result<()>),
 }
 
 pub(super) type Queue = Arc<Mutex<Vec<Wake>>>;
@@ -89,6 +91,8 @@ impl App {
                         Err(err) => self.notify(err.to_string(), ToastKind::Error),
                     }
                 }
+                Wake::UpdateChecked(result) => self.update_checked(result),
+                Wake::UpdateFinished(result) => self.update_finished(result),
             }
         }
     }

@@ -18,6 +18,9 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked
+      - run: cargo test --locked --features portable
+      - run: ./installer/test-portable-update.ps1
+        shell: powershell
 
       - name: Install Inno Setup
         shell: pwsh
@@ -37,6 +40,8 @@ jobs:
 
       - name: Build the release packages
         shell: pwsh
+        env:
+          DISPLAYWIZARD_UPDATE_KEY: ${{ secrets.DISPLAYWIZARD_UPDATE_KEY }}
         run: ./installer/package-release.ps1 -Iscc $env:ISCC -RepositoryUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" -ReleaseTag $env:GITHUB_REF_NAME
 
       - name: Create a draft release

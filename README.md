@@ -37,8 +37,10 @@ Download a package for **64-bit Windows** from [Releases](https://github.com/Dev
 
 | Package | How to start |
 | --- | --- |
-| **Installer** · `DisplayWizard-1.0.0-setup.exe` | Run Setup. It adds a Start menu shortcut and offers to start DisplayWizard with Windows. |
-| **Portable** · `DisplayWizard-1.0.0-portable.zip` | Extract the archive and open `DisplayWizard.exe`. |
+| **Installer** · `DisplayWizard-<version>-setup.exe` | Run Setup. It adds a Start menu shortcut and offers to start DisplayWizard with Windows. |
+| **Portable** · `DisplayWizard-<version>-portable.zip` | Extract the archive and open `DisplayWizard.exe`. |
+
+Starting with 1.1.0, the portable build from GitHub Releases checks for updates at startup. Choose **Yes, update** to install and reopen DisplayWizard with your existing configuration. In Settings, clear **Check for updates automatically** to turn off startup checks, or use **Check for updates** to check manually. To upgrade from 1.0.0, exit DisplayWizard and extract the 1.1.0 portable archive into the existing folder once.
 
 ## 🎛 First profile
 
@@ -58,4 +60,20 @@ Use `--tray` to start in the system tray. Run `.\tools\DisplayWizard-cli.exe --h
 
 On Windows with Rust 1.95 or later, run `cargo build --release --locked`. The binaries go to `target/release`.
 
-Run `pwsh -File installer/package-release.ps1` to build a portable archive in `dist`. Pass the path to `ISCC.exe` through `-Iscc` to build the installer as well. A version tag such as `v1.0.0` triggers the GitHub Actions workflow for a draft release.
+Run `pwsh -File installer/package-release.ps1` to build a local portable archive in `dist`. Pass the path to `ISCC.exe` through `-Iscc` to build the installer as well. Local builds without a signing key have no update source.
+
+### Publish a release
+
+Create an RSA signing key once. Run this outside the repository to keep the private key out of Git.
+
+```powershell
+$releaseKey = [Security.Cryptography.RSACryptoServiceProvider]::new(3072)
+try {
+    $releaseKey.PersistKeyInCsp = $false
+    [IO.File]::WriteAllText((Join-Path $PWD 'displaywizard-update-key.xml'), $releaseKey.ToXmlString($true))
+} finally {
+    $releaseKey.Dispose()
+}
+```
+
+Save the XML as the Actions repository secret `DISPLAYWIZARD_UPDATE_KEY`. Store a private backup and reuse the same key for future releases so that existing portable builds can verify them. Push a stable tag matching `Cargo.toml`, such as `v1.1.0`. GitHub Actions creates a draft with the packages, signed manifest, and detached signature. Publish it as a stable release to make it visible to the updater.

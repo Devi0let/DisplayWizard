@@ -15,4 +15,5 @@ pub mod log;
 pub mod preview;
 pub mod theme;
 pub mod tray;
+mod update;
 pub mod winutil;

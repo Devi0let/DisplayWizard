@@ -30,6 +30,7 @@ mod profile_list;
 mod settings;
 mod startup;
 mod toast;
+mod updates;
 mod views;
 mod widgets;
 mod window;
@@ -79,6 +80,10 @@ enum Action {
     SetStartup(bool),
     RevealConfig,
     ReloadConfig,
+    CheckUpdates,
+    InstallUpdate,
+    DeferUpdate,
+    DismissUpdateStatus,
 }
 
 /// Per-monitor choices while editing a profile.
@@ -103,6 +108,8 @@ pub struct App {
     main_open: bool,
     sync_taskbar_on_show: bool,
     quit: bool,
+    updates: Option<updates::Updates>,
+    update_startup: bool,
     main_bounds: Option<Rect>,
     automatic_main_size: Option<egui::Vec2>,
     snapshot: bool,
@@ -149,6 +156,7 @@ impl eframe::App for App {
             1000
         }));
         self.pump(ctx);
+        self.poll_updates(ctx);
 
         if self.main_open && ctx.input(|i| i.viewport().close_requested()) && !self.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

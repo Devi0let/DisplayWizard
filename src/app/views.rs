@@ -170,15 +170,18 @@ impl App {
             egui::ScrollArea::vertical()
                 .id_salt(self.view)
                 .show(ui, |ui| match self.view {
-                    View::Profiles => view_profiles(
-                        ui,
-                        &self.config,
-                        &self.hotkeys,
-                        &self.monitors,
-                        &theme,
-                        MAIN_ROW_H,
-                        &mut actions,
-                    ),
+                    View::Profiles => {
+                        self.updates_ui(ui, &mut actions, false);
+                        view_profiles(
+                            ui,
+                            &self.config,
+                            &self.hotkeys,
+                            &self.monitors,
+                            &theme,
+                            MAIN_ROW_H,
+                            &mut actions,
+                        );
+                    }
                     View::Settings => self.settings_ui(ui, &mut actions),
                     View::Editor if self.snapshot => {
                         card(&theme, 16).show(ui, |ui| {

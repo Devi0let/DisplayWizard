@@ -5,6 +5,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$updateKey = $env:DISPLAYWIZARD_UPDATE_KEY
+# Keep the signing key out of the environment passed to compilers and other child processes.
+if ($updateKey) { Remove-Item Env:DISPLAYWIZARD_UPDATE_KEY }
+if ($ReleaseTag -and !$updateKey) {
+    throw 'Set the DISPLAYWIZARD_UPDATE_KEY repository secret before building a tagged release.'
+}
+if ($updateKey -and $RepositoryUrl -cnotmatch '^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)/?$') {
+    throw 'Signed portable updates require a public GitHub repository URL.'
+}
+$repository = if ($updateKey) { $Matches[1] }
 $root = Split-Path $PSScriptRoot -Parent
 $originalEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
 
@@ -34,6 +44,9 @@ try {
     $version = $package.version
     if ($ReleaseTag -and $ReleaseTag -cne "v$version") {
         throw "Tag $ReleaseTag must match manifest version v$version"
+    }
+    if ($updateKey -and $version -cnotmatch '^\d+\.\d+\.\d+$') {
+        throw 'Portable updates require a stable major.minor.patch version.'
     }
 
     $rustRoot = rustc --print sysroot
@@ -72,8 +85,42 @@ try {
 
     Build-PayloadExecutables -Binaries $binaries -Payload $payload -Version $version -Portable
     $portable = Join-Path $output "DisplayWizard-$version-portable.zip"
-    Compress-Archive -LiteralPath $payload -DestinationPath $portable
     $assets = @($portable)
+    $markerPath = Join-Path $payload 'DisplayWizard.portable.json'
+    $manifestName = 'DisplayWizard-portable-update.json'
+    $manifestPath = Join-Path $output $manifestName
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    if ($updateKey) {
+        $rsa = [Security.Cryptography.RSACryptoServiceProvider]::new()
+        try {
+            $rsa.PersistKeyInCsp = $false
+            $rsa.FromXmlString($updateKey)
+            if ($rsa.KeySize -lt 2048 -or $rsa.PublicOnly) {
+                throw 'The update signing secret must contain an RSA private key of at least 2048 bits.'
+            }
+            $marker = @{ repository = $repository; publicKey = $rsa.ToXmlString($false) } | ConvertTo-Json -Compress
+            [IO.File]::WriteAllText($markerPath, $marker, $utf8)
+            Compress-Archive -LiteralPath $payload -DestinationPath $portable
+            $manifest = [ordered]@{
+                schema = 1
+                repository = $repository
+                version = $version
+                archive = Split-Path $portable -Leaf
+                size = (Get-Item -LiteralPath $portable).Length
+                sha256 = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash.ToLowerInvariant()
+                notes = ([IO.File]::ReadAllText((Join-Path $root 'RELEASE-NOTES.md'))).Trim()
+            } | ConvertTo-Json
+            $bytes = $utf8.GetBytes($manifest)
+            [IO.File]::WriteAllBytes($manifestPath, $bytes)
+            [IO.File]::WriteAllBytes("$manifestPath.sig", $rsa.SignData($bytes, 'SHA256'))
+            $assets += $manifestPath, "$manifestPath.sig"
+        }
+        finally { $rsa.Dispose() }
+    } else {
+        [IO.File]::WriteAllText($markerPath, '{}', $utf8)
+        Compress-Archive -LiteralPath $payload -DestinationPath $portable
+    }
+    Remove-Item -LiteralPath $markerPath
 
     if ($Iscc) {
         Build-PayloadExecutables -Binaries $binaries -Payload $payload -Version $version
@@ -85,6 +132,12 @@ try {
     }
 
     New-Item -ItemType Directory -Force $dist | Out-Null
+    if (!$updateKey) {
+        foreach ($name in $manifestName, "$manifestName.sig") {
+            $stale = Join-Path $dist $name
+            if ([IO.File]::Exists($stale)) { [IO.File]::Delete($stale) }
+        }
+    }
     Copy-Item -LiteralPath $assets -Destination $dist -Force
 }
 finally {

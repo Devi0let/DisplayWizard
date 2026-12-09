@@ -32,6 +32,7 @@ pub struct Settings {
     pub hide_after_apply: bool,
     /// Show the keyboard shortcut in each profile card.
     pub show_hotkey_hints: bool,
+    pub check_updates_automatically: bool,
     /// Mirrored into `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
     pub start_with_windows: bool,
     /// Re-apply the matching profile when the displays come back from standby or a monitor
@@ -46,6 +47,7 @@ impl Default for Settings {
             language: Default::default(),
             hide_after_apply: true,
             show_hotkey_hints: true,
+            check_updates_automatically: true,
             start_with_windows: false,
             restore_after_wake: true,
         }

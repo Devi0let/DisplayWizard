@@ -1,0 +1,300 @@
+# Embedded in the Windows executable. Keep compatible with Windows PowerShell 5.1.
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$root = [IO.Path]::GetDirectoryName($env:DWU_EXE)
+$work = $env:DWU_WORKSPACE
+$markerName = 'DisplayWizard.portable.json'
+$manifestName = 'DisplayWizard-portable-update.json'
+$requiredFiles = @('DisplayWizard.exe', 'tools/DisplayWizard-cli.exe', $markerName)
+$packageFiles = $requiredFiles + @(
+    'tools/DisplayWizard.ico', 'docs/README.md', 'docs/README.ru.md', 'docs/NOTICE.txt'
+)
+
+function Get-Feed($directory) {
+    $feed = [IO.File]::ReadAllText((Join-Path $directory $markerName)) | ConvertFrom-Json
+    if ($feed.repository -cnotmatch '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$' -or
+        ($feed.repository.Split('/')[-1] -in '.', '..') -or
+        $feed.publicKey -cnotmatch '^<RSAKeyValue><Modulus>[A-Za-z0-9+/=]+</Modulus><Exponent>[A-Za-z0-9+/=]+</Exponent></RSAKeyValue>$') {
+        throw 'Invalid portable update configuration.'
+    }
+    return $feed
+}
+
+function Get-SignedManifest($feed, [byte[]] $bytes, [byte[]] $signature, [string] $version) {
+    $rsa = [Security.Cryptography.RSACryptoServiceProvider]::new()
+    try {
+        $rsa.PersistKeyInCsp = $false
+        $rsa.FromXmlString($feed.publicKey)
+        if ($rsa.KeySize -lt 2048 -or !$rsa.VerifyData($bytes, 'SHA256', $signature)) {
+            throw 'The portable update signature is invalid.'
+        }
+    }
+    finally { $rsa.Dispose() }
+    $manifest = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+    if ($manifest.schema -ne 1 -or $manifest.repository -cne $feed.repository -or
+        $manifest.version -cne $version -or
+        $manifest.archive -cne "DisplayWizard-$version-portable.zip" -or
+        $manifest.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        $manifest.size -le 0 -or $manifest.size -gt 100MB) {
+        throw 'The signed portable update manifest does not describe the selected release.'
+    }
+    return $manifest
+}
+
+function Get-Release($feed, [string] $target) {
+    $endpoint = if ($target) { "tags/v$target" } else { 'latest' }
+    $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'DisplayWizard' }
+    $release = Invoke-RestMethod -UseBasicParsing -TimeoutSec 20 -Headers $headers `
+        -Uri "https://api.github.com/repos/$($feed.repository)/releases/$endpoint"
+    if ($release.draft -or $release.prerelease -or $release.tag_name -cnotmatch '^v(\d+\.\d+\.\d+)$') {
+        if ($target) { throw 'The selected stable release is unavailable.' }
+        return
+    }
+    $version = $Matches[1]
+    if ([version]$version -le [version]$env:DWU_VERSION -or ($target -and $version -cne $target)) {
+        if ($target) { throw 'The selected release is no longer an update.' }
+        return
+    }
+    $zipName = "DisplayWizard-$version-portable.zip"
+    $assets = @{}
+    foreach ($asset in $release.assets) {
+        if ($asset.state -eq 'uploaded') { $assets[$asset.name] = $asset.size }
+    }
+    if (!$assets.ContainsKey($manifestName) -or !$assets.ContainsKey("$manifestName.sig") -or
+        !$assets.ContainsKey($zipName)) {
+        if ($target) { throw 'The selected release is missing its signed portable update assets.' }
+        return
+    }
+    if ($assets[$manifestName] -gt 64KB -or $assets["$manifestName.sig"] -gt 2KB) {
+        throw 'The update manifest is too large.'
+    }
+    $uri = "https://github.com/$($feed.repository)/releases/download/v$version"
+    # Read raw bytes. Text decoding before verification can change the signed content.
+    $bytes = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri "$uri/$manifestName").RawContentStream.ToArray()
+    $signature = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri "$uri/$manifestName.sig").RawContentStream.ToArray()
+    $manifest = Get-SignedManifest $feed $bytes $signature $version
+    if ($manifest.size -ne $assets[$zipName]) { throw 'The reported archive size changed.' }
+    return @{ Manifest = $manifest; Uri = "$uri/$zipName" }
+}
+
+function Expand-Package($archive, $directory) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        $files = @{}
+        $size = 0L
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName.Replace('\', '/')
+            if ($name.EndsWith('/')) { continue }
+            if (!$name.StartsWith('DisplayWizard/', [StringComparison]::Ordinal)) {
+                throw "Unexpected package entry: $name"
+            }
+            $relative = $name.Substring('DisplayWizard/'.Length)
+            if ($relative -cnotin $packageFiles -and
+                $relative -cnotmatch '^docs/(media/[a-zA-Z0-9_-]+\.png|Rust-Licenses/(COPYRIGHT-library\.html|licenses/[a-zA-Z0-9_+.-]+\.txt))$') {
+                throw "Unexpected package entry: $name"
+            }
+            if ($relative.Split('/')[-1] -in '.', '..' -or $files.ContainsKey($relative)) {
+                throw "Invalid package entry: $name"
+            }
+            $size += $entry.Length
+            if ($size -gt 150MB) { throw 'The uncompressed package is too large.' }
+            $path = Join-Path $directory $relative
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $path)
+            $files[$relative] = $true
+        }
+        foreach ($required in $requiredFiles) {
+            if (!$files.ContainsKey($required)) { throw "The package is missing $required." }
+        }
+        # Replace the main executable last. All staged file names have passed the package allowlist.
+        return @($files.Keys | Where-Object { $_ -ne 'DisplayWizard.exe' } | Sort-Object) + @('DisplayWizard.exe')
+    }
+    finally { $zip.Dispose() }
+}
+
+function Get-SafeItem($path) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "The update cannot replace or follow a link: $path"
+    }
+    return $item
+}
+
+function Get-SafeDestination($relative) {
+    $path = $root
+    $parts = $relative.Split('/')
+    for ($i = 0; $i -lt $parts.Length; $i++) {
+        $path = Join-Path $path $parts[$i]
+        $item = Get-SafeItem $path
+        if ($item -and $item.PSIsContainer -ne ($i -lt $parts.Length - 1)) {
+            throw "Unexpected file or directory at $path"
+        }
+    }
+    if ($item -and $item.IsReadOnly) { throw "The file is read-only: $path" }
+    return $path
+}
+
+function Move-IntoPlace($source, $destination) {
+    if ([IO.File]::Exists($destination)) {
+        [IO.File]::Replace($source, $destination, [NullString]::Value)
+    } else {
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+        [IO.File]::Move($source, $destination)
+    }
+}
+
+function Start-DisplayWizard($ready, $rollback) {
+    $info = [Diagnostics.ProcessStartInfo]::new($env:DWU_EXE, '--show')
+    $info.WorkingDirectory = $root
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    foreach ($key in @($info.EnvironmentVariables.Keys)) {
+        if ($key.StartsWith('DWU_')) { $info.EnvironmentVariables.Remove($key) }
+    }
+    if ($ready) { $info.EnvironmentVariables['DWU_READY'] = $ready }
+    if ($rollback) { $info.EnvironmentVariables['DWU_ROLLBACK'] = $rollback }
+    return [Diagnostics.Process]::Start($info)
+}
+
+function Install-Release($feed, $release, $parent) {
+    $manifest = $release.Manifest
+    $archive = Join-Path $work $manifest.archive
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 90 -Uri $release.Uri -OutFile $archive
+    if ((Get-Item -LiteralPath $archive).Length -ne $manifest.size -or
+        (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $manifest.sha256) {
+        throw 'The portable archive failed its SHA-256 integrity check.'
+    }
+
+    $stage = Join-Path $root ('.displaywizard-update-' + [guid]::NewGuid().ToString('N'))
+    $payload = Join-Path $stage 'payload'
+    $backup = Join-Path $stage 'backup'
+    $lockPath = Join-Path $root '.displaywizard-update.lock'
+    $lock = $null
+    $replacement = $null
+    $preserveBackup = $false
+    $changed = [Collections.Generic.List[string]]::new()
+    try {
+        [IO.Directory]::CreateDirectory($stage) | Out-Null
+        $files = Expand-Package $archive $payload
+        $nextFeed = Get-Feed $payload
+        if ($nextFeed.repository -cne $feed.repository -or $nextFeed.publicKey -cne $feed.publicKey) {
+            throw 'The portable update is configured for a different update source.'
+        }
+        $destinations = @{}
+        foreach ($file in $files) {
+            $destinations[$file] = Get-SafeDestination $file
+        }
+        # Refuse to restart until both staging and backup have succeeded on the destination drive.
+        Get-SafeItem $lockPath | Out-Null
+        $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+        foreach ($file in $files) {
+            $destination = $destinations[$file]
+            if ([IO.File]::Exists($destination)) {
+                $original = Join-Path $backup $file
+                [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($original)) | Out-Null
+                [IO.File]::Copy($destination, $original)
+            }
+        }
+        $go = Join-Path $work 'go'
+        [IO.File]::WriteAllText((Join-Path $work 'prepared'), '')
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        while (![IO.File]::Exists($go)) {
+            if ($parent.HasExited) { return }
+            if ($wait.Elapsed.TotalMinutes -gt 15) { throw 'The program did not confirm the restart.' }
+            Start-Sleep -Milliseconds 100
+        }
+        if (!$parent.WaitForExit(30000)) { throw 'DisplayWizard did not close in time.' }
+
+        try {
+            foreach ($file in $files) {
+                Move-IntoPlace (Join-Path $payload $file) $destinations[$file]
+                $changed.Add($file)
+            }
+            $ready = Join-Path $work 'ready'
+            $replacement = Start-DisplayWizard $ready $null
+            $wait.Restart()
+            while (!$replacement.HasExited -and $wait.Elapsed.TotalSeconds -lt 30) {
+                if ([IO.File]::Exists($ready) -and [IO.File]::ReadAllText($ready) -ceq $manifest.version) {
+                    return
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            throw 'The updated DisplayWizard did not confirm startup.'
+        }
+        catch {
+            $reason = $_.Exception.Message
+            try {
+                if ($replacement -and !$replacement.HasExited) {
+                    $replacement.Kill()
+                    if (!$replacement.WaitForExit(10000)) { throw 'The new process did not stop.' }
+                }
+                for ($i = $changed.Count - 1; $i -ge 0; $i--) {
+                    $file = $changed[$i]
+                    $original = Join-Path $backup $file
+                    if ([IO.File]::Exists($original)) {
+                        # Keep the backup intact if restoring a later file fails.
+                        $restore = Join-Path $stage 'restore.tmp'
+                        [IO.File]::Copy($original, $restore, $true)
+                        Move-IntoPlace $restore $destinations[$file]
+                    } else {
+                        [IO.File]::Delete($destinations[$file])
+                    }
+                }
+                (Start-DisplayWizard $null $reason).Dispose()
+            }
+            catch {
+                $preserveBackup = $true
+                throw "Update failed: $reason. Recovery failed: $($_.Exception.Message). Backup: $backup"
+            }
+        }
+    }
+    finally {
+        if ($replacement) { $replacement.Dispose() }
+        if ($lock) {
+            $lock.Dispose()
+            Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+        }
+        if (!$preserveBackup) {
+            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+if ($MyInvocation.InvocationName -eq '.') { return }
+
+$parent = $null
+try {
+    $feed = Get-Feed $root
+    if ($env:DWU_MODE -eq 'Check') {
+        $release = Get-Release $feed ''
+        if ($release) {
+            [Console]::WriteLine($release.Manifest.version)
+            [Console]::WriteLine([string]$release.Manifest.notes)
+        }
+    } elseif ($env:DWU_MODE -eq 'Install') {
+        if ($env:DWU_TARGET -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Invalid target version.' }
+        $parent = [Diagnostics.Process]::GetProcessById([int]$env:DWU_PID)
+        $null = $parent.Handle
+        $release = Get-Release $feed $env:DWU_TARGET
+        Install-Release $feed $release $parent
+    } else {
+        throw 'Unknown updater mode.'
+    }
+}
+catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    if ($parent -and $parent.HasExited -and [IO.File]::Exists((Join-Path $work 'go'))) {
+        Add-Type -AssemblyName System.Windows.Forms
+        [Windows.Forms.MessageBox]::Show($_.Exception.Message, 'DisplayWizard') | Out-Null
+    }
+    exit 1
+}
+finally {
+    if ($parent) { $parent.Dispose() }
+    if ($work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+}
