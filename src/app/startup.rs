@@ -105,8 +105,11 @@ pub fn run(show_on_start: bool) -> Result<()> {
         // Avoid WGL context switches while the display driver is resuming. Use a
         // DirectComposition swap chain so the tray flyout can still be transparent.
         setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
-        setup.instance_descriptor.backend_options.dx12.presentation_system =
-            eframe::wgpu::Dx12SwapchainKind::DxgiFromVisual;
+        setup
+            .instance_descriptor
+            .backend_options
+            .dx12
+            .presentation_system = eframe::wgpu::Dx12SwapchainKind::DxgiFromVisual;
     }
 
     eframe::run_native_ext(
