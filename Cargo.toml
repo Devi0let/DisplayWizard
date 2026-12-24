@@ -15,7 +15,7 @@ portable = []
 
 [dependencies]
 anyhow = "1.0"
-eframe = { version = "0.36", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.36", default-features = false, features = ["wgpu_no_default_features", "default_fonts"] }
 egui = "0.36"
 global-hotkey = "0.8"
 serde = { version = "1", features = ["derive"] }
@@ -27,6 +27,7 @@ raw-window-handle = "0.6"
 winresource = "0.1"
 
 [target.'cfg(windows)'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["dx12"] }
 winit = { version = "0.30", default-features = false }
 windows = { version = "0.62", features = [
   "Win32_Foundation",

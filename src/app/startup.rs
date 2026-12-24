@@ -81,7 +81,7 @@ pub fn run(show_on_start: bool) -> Result<()> {
         });
     }
 
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_NAME)
             .with_icon(egui::IconData {
@@ -101,6 +101,13 @@ pub fn run(show_on_start: bool) -> Result<()> {
             .with_visible(false),
         ..Default::default()
     };
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        // Avoid WGL context switches while the display driver is resuming. Use a
+        // DirectComposition swap chain so the tray flyout can still be transparent.
+        setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+        setup.instance_descriptor.backend_options.dx12.presentation_system =
+            eframe::wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    }
 
     eframe::run_native_ext(
         APP_NAME,
@@ -110,7 +117,10 @@ pub fn run(show_on_start: bool) -> Result<()> {
             App::new(cc, queue, show_on_start).map(|app| Box::new(app) as Box<dyn eframe::App>)
         }),
     )
-    .map_err(|e| anyhow::anyhow!("{e}"))
+    .map_err(|e| {
+        logline!("GUI stopped: {e}");
+        anyhow::anyhow!("{e}")
+    })
 }
 
 impl App {
