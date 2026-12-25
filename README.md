@@ -42,7 +42,7 @@ Download a package for **64-bit Windows** from [Releases](https://github.com/Dev
 
 Starting with 1.1.0, both packages from GitHub Releases check for updates at startup. Choose **Yes, update** to install and reopen DisplayWizard with your existing configuration. In Settings, clear **Check for updates automatically** to turn off startup checks, or use **Check for updates** to check manually. Windows may ask for administrator approval when updating an installation for all users.
 
-To upgrade from 1.0.0, install the matching 1.1.0 package once. Run Setup for an installed copy, or exit DisplayWizard and extract the new portable archive into the existing folder.
+To upgrade from 1.0.0, download the latest package once. Run Setup for an installed copy, or exit DisplayWizard and extract the new portable archive into the existing folder.
 
 ## 🎛 First profile
 
