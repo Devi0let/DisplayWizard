@@ -75,6 +75,29 @@ pub fn set_flyout_visible(hwnd: isize, visible: bool) {
     }
 }
 
+/// Clear the GDI surface underneath the DirectComposition swap chain. A new
+/// surface can contain opaque white pixels that cover the Acrylic backdrop.
+pub fn clear_acrylic_underlay(hwnd: isize) {
+    use windows::Win32::Graphics::Gdi::{
+        FillRect, GetDC, GetStockObject, ReleaseDC, BLACK_BRUSH, HBRUSH,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let hwnd = HWND(hwnd as _);
+    unsafe {
+        let mut client = RECT::default();
+        if GetClientRect(hwnd, &mut client).is_err() {
+            return;
+        }
+        let dc = GetDC(Some(hwnd));
+        if !dc.is_invalid() {
+            // GDI writes zero alpha with this brush. DWM can show Acrylic through it.
+            FillRect(dc, &client, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+            ReleaseDC(Some(hwnd), dc);
+        }
+    }
+}
+
 pub fn client_area_animations_enabled() -> bool {
     use windows::core::BOOL;
     use windows::Win32::UI::WindowsAndMessaging::{

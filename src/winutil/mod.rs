@@ -20,7 +20,7 @@ pub use process::{
 pub use registry::{is_run_at_startup, read_binary, read_dword, set_run_at_startup};
 pub(crate) use window::monitor_work_area;
 pub use window::{
-    activate_window, apply_window_chrome, client_area_animations_enabled,
+    activate_window, apply_window_chrome, clear_acrylic_underlay, client_area_animations_enabled,
     foreground_on_current_thread, is_window_visible, set_flyout_visible, set_popup_frame,
     small_icon_size, window_on_current_thread, WindowChrome,
 };

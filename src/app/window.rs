@@ -276,7 +276,8 @@ impl App {
                     self.activate_popup(&ctx, hwnd);
                 }
             }
-            *self.root_acrylic.get_or_insert_with(|| {
+            let acrylic = *self.root_acrylic.get_or_insert_with(|| {
+                self.root_acrylic_size = None;
                 self.hwnd.is_some_and(|hwnd| {
                     winutil::apply_window_chrome(
                         hwnd,
@@ -289,7 +290,16 @@ impl App {
                         },
                     )
                 })
-            })
+            });
+            if acrylic {
+                if let Some((hwnd, window)) = self.hwnd.zip(frame.winit_window()) {
+                    let size = window.inner_size();
+                    if self.root_acrylic_size.replace(size) != Some(size) {
+                        winutil::clear_acrylic_underlay(hwnd);
+                    }
+                }
+            }
+            acrylic
         } else {
             false
         };
@@ -395,13 +405,16 @@ impl App {
             if was_visible && !self.visible {
                 winutil::set_flyout_visible(hwnd, false);
             }
-            (!was_visible && self.visible).then_some(hwnd)
+            (!was_visible && self.visible).then_some((hwnd, acrylic))
         });
-        if let Some(hwnd) = reveal {
+        if let Some((hwnd, acrylic)) = reveal {
             // The child frame has been presented. Wait for another hidden frame if
             // measuring the contents changed the requested size.
             if self.window_size(ctx) == size {
                 winutil::set_flyout_visible(hwnd, true);
+                if acrylic {
+                    winutil::clear_acrylic_underlay(hwnd);
+                }
             }
             ctx.request_repaint();
         }

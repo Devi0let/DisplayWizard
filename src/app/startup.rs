@@ -217,6 +217,7 @@ impl App {
             restore_target: None,
             hwnd,
             root_acrylic: None,
+            root_acrylic_size: None,
             popup_acrylic: None,
             measured: None,
         };

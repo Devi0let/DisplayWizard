@@ -135,6 +135,7 @@ pub struct App {
     hwnd: Option<isize>,
     /// Cache the DWM result after the window is shown, so hidden windows leave no shadow.
     root_acrylic: Option<bool>,
+    root_acrylic_size: Option<winit::dpi::PhysicalSize<u32>>,
     popup_acrylic: Option<(isize, bool)>,
     /// Last measured popup height, keyed by the number of visible profiles.
     measured: Option<(usize, f32)>,
