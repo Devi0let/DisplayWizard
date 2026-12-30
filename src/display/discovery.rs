@@ -33,6 +33,16 @@ fn database_geometry() -> HashMap<(u64, u32), Geometry> {
 
 /// Every monitor Windows currently sees: active ones first, ordered left to right.
 pub fn enumerate() -> Result<Vec<Monitor>> {
+    discover(false)
+}
+
+/// An incomplete active set could look like a different, smaller saved profile.
+/// Only automatic restoration needs to reject the whole snapshot in this case.
+pub(crate) fn enumerate_for_restore() -> Result<Vec<Monitor>> {
+    discover(true)
+}
+
+fn discover(require_all_active: bool) -> Result<Vec<Monitor>> {
     let cfg = query(QDC_ALL_PATHS)?;
     let database = database_geometry();
     let mut by_id: HashMap<String, Monitor> = HashMap::new();
@@ -93,6 +103,17 @@ pub fn enumerate() -> Result<Vec<Monitor>> {
     }
 
     let mut monitors: Vec<Monitor> = by_id.into_values().collect();
+    if require_all_active {
+        let paths = cfg
+            .paths
+            .iter()
+            .filter(|p| p.flags & PATH_ACTIVE != 0)
+            .count();
+        anyhow::ensure!(
+            monitors.iter().filter(|m| m.active).count() == paths,
+            "could not identify every active display"
+        );
+    }
     monitors.sort_by_key(|m| {
         let (x, y) = m
             .geometry

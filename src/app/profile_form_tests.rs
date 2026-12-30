@@ -57,6 +57,7 @@ fn tray_shortcut_has_its_own_line_and_main_shortcut_keeps_its_badge() {
                 &theme,
                 ProfileRowState {
                     height,
+                    is_current: true,
                     floating: false,
                     shortcut_registered: true,
                 },

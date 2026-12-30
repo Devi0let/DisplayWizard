@@ -16,8 +16,8 @@ pub(super) enum Wake {
     Hotkey(u32),
     /// Another launch of DisplayWizard asked us to show the popup.
     ShowRequest,
-    /// A monitor came or went, the machine woke up, or the mode changed. The string says which.
-    DisplaysChanged(&'static str),
+    /// Timestamp at receipt, before a synchronous apply can delay the UI thread.
+    DisplaysChanged(winutil::DisplayChange, Instant),
     FolderChosen(Result<Option<PathBuf>>),
     UpdateChecked(Result<Option<crate::update::Release>>),
     UpdateFinished(Result<()>),
@@ -54,12 +54,10 @@ impl App {
                 Wake::ShowRequest => {
                     self.open_main(ctx);
                 }
-                Wake::DisplaysChanged(reason) => {
-                    logline!("display event: {reason}");
-                    display::log_state(reason);
-                    // Monitors announce themselves several times while they settle, so note
-                    // the moment and act once the noise stops.
-                    self.displays_changed_at = Some(Instant::now());
+                Wake::DisplaysChanged(reason, at) => {
+                    self.display_changes.record(reason, at);
+                    logline!("display event: {}", reason.label());
+                    display::log_state(reason.label());
                 }
                 Wake::Menu(id) => self.on_menu(ctx, &id),
                 Wake::Hotkey(id) => {

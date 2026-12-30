@@ -23,6 +23,7 @@ mod topology;
 pub use apply::{apply, matches, validate, Applied};
 pub use diagnostics::{log_state, paths_probe, registry_probe};
 pub use discovery::enumerate;
+pub(crate) use discovery::enumerate_for_restore;
 pub use hdr::Hdr;
 pub use modes::{gdi_current, modes_of, refresh_rates_at};
 

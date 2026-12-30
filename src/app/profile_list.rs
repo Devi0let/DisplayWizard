@@ -4,7 +4,7 @@ use eframe::egui::{
 
 use super::widgets::{card, single_line};
 use super::{Action, ROW_H};
-use crate::config::{Config, Profile};
+use crate::config::{Config, Profile, ProfileMatch};
 use crate::display::{self, Monitor};
 use crate::hotkeys::Hotkeys;
 use crate::i18n::tr;
@@ -136,6 +136,7 @@ pub(super) fn view_profiles(
         }
     }
 
+    let current = config.profile_match(monitors);
     for (index, profile) in config.profiles.iter().enumerate() {
         let id = row_id(index);
         let slot = drag.as_ref().map_or(index, |drag| {
@@ -181,6 +182,7 @@ pub(super) fn view_profiles(
             theme,
             ProfileRowState {
                 height: row_height,
+                is_current: current == ProfileMatch::Current(index),
                 floating: floating.is_some(),
                 shortcut_registered: hotkeys.profile_is_registered(index),
             },
@@ -223,6 +225,7 @@ fn profile_row_controls(rect: Rect, reorderable: bool) -> (Rect, Option<Rect>, R
 
 pub(super) struct ProfileRowState {
     pub(super) height: f32,
+    pub(super) is_current: bool,
     pub(super) floating: bool,
     pub(super) shortcut_registered: bool,
 }
@@ -237,6 +240,7 @@ pub(super) fn profile_row(
 ) -> (Response, Response) {
     let ProfileRowState {
         height,
+        is_current,
         floating,
         shortcut_registered,
     } = state;
@@ -296,13 +300,6 @@ pub(super) fn profile_row(
         }
     }
 
-    let is_current = profile.matches_current(monitors)
-        && profile.monitors.iter().all(|m| {
-            display::resolve(monitors, &m.id).is_some_and(|live| {
-                m.geometry().is_none_or(|g| live.geometry == Some(g))
-                    && m.refresh_hz.is_none_or(|hz| live.refresh_hz == Some(hz))
-            })
-        });
     if is_current {
         let pill = Rect::from_center_size(pos2(rect.left() + 3., rect.center().y), vec2(3., 26.));
         painter.rect_filled(pill, 2., theme.accent);

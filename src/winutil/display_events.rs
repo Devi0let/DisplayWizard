@@ -6,12 +6,31 @@ use windows::Win32::System::Power::RegisterSuspendResumeNotification;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
     RegisterDeviceNotificationW, TranslateMessage, DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE,
-    DBT_DEVTYP_DEVICEINTERFACE, DEVICE_NOTIFY_WINDOW_HANDLE, DEV_BROADCAST_DEVICEINTERFACE_W, MSG,
-    PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, WINDOW_STYLE, WM_DEVICECHANGE, WM_DISPLAYCHANGE,
-    WM_POWERBROADCAST, WNDCLASSW, WS_EX_TOOLWINDOW,
+    DBT_DEVTYP_DEVICEINTERFACE, DEVICE_NOTIFY_WINDOW_HANDLE, DEV_BROADCAST_DEVICEINTERFACE_W,
+    DEV_BROADCAST_HDR, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, WINDOW_STYLE,
+    WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_POWERBROADCAST, WNDCLASSW, WS_EX_TOOLWINDOW,
 };
 
-static ON_DISPLAY_CHANGE: std::sync::OnceLock<Box<dyn Fn(&'static str) + Send + Sync>> =
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayChange {
+    ModeChanged,
+    Attached,
+    Removed,
+    Resume,
+}
+
+impl DisplayChange {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::ModeChanged => "WM_DISPLAYCHANGE",
+            Self::Attached => "monitor attached",
+            Self::Removed => "monitor removed",
+            Self::Resume => "resume",
+        }
+    }
+}
+
+static ON_DISPLAY_CHANGE: std::sync::OnceLock<Box<dyn Fn(DisplayChange) + Send + Sync>> =
     std::sync::OnceLock::new();
 
 /// Call `on_change` whenever the display configuration changes, a monitor appears or
@@ -23,7 +42,7 @@ static ON_DISPLAY_CHANGE: std::sync::OnceLock<Box<dyn Fn(&'static str) + Send + 
 /// broadcasts never reach message-only windows - and that is the one message a topology
 /// change always produces, including when the change came from software rather than from a
 /// cable being pulled.
-pub fn listen_for_display_changes(on_change: impl Fn(&'static str) + Send + Sync + 'static) {
+pub fn listen_for_display_changes(on_change: impl Fn(DisplayChange) + Send + Sync + 'static) {
     if ON_DISPLAY_CHANGE.set(Box::new(on_change)).is_err() {
         return; // already listening
     }
@@ -81,6 +100,25 @@ pub fn listen_for_display_changes(on_change: impl Fn(&'static str) + Send + Sync
     });
 }
 
+/// WM_DEVICECHANGE also broadcasts unrelated changes such as inserting a volume.
+/// The caller must pass the event data for a device arrival or removal, valid for
+/// the duration of this call. No pointer is retained by the event queue.
+unsafe fn is_monitor(lparam: LPARAM) -> bool {
+    let data = lparam.0 as *const DEV_BROADCAST_HDR;
+    if data.is_null() {
+        return false;
+    }
+    let header = unsafe { data.read_unaligned() };
+    if header.dbch_devicetype != DBT_DEVTYP_DEVICEINTERFACE
+        || (header.dbch_size as usize) < std::mem::size_of::<DEV_BROADCAST_DEVICEINTERFACE_W>()
+    {
+        return false;
+    }
+    let interface = data.cast::<DEV_BROADCAST_DEVICEINTERFACE_W>();
+    let guid = unsafe { (&raw const (*interface).dbcc_classguid).read_unaligned() };
+    guid == GUID_DEVINTERFACE_MONITOR
+}
+
 unsafe extern "system" fn watch_proc(
     hwnd: HWND,
     message: u32,
@@ -88,11 +126,16 @@ unsafe extern "system" fn watch_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     let reason = match (message, wparam.0 as u32) {
-        (WM_DISPLAYCHANGE, _) => Some("WM_DISPLAYCHANGE"),
-        (WM_DEVICECHANGE, DBT_DEVICEARRIVAL) => Some("monitor attached"),
-        (WM_DEVICECHANGE, DBT_DEVICEREMOVECOMPLETE) => Some("monitor removed"),
-        (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC) => Some("resume"),
-        (WM_POWERBROADCAST, PBT_APMRESUMESUSPEND) => Some("resume by user"),
+        (WM_DISPLAYCHANGE, _) => Some(DisplayChange::ModeChanged),
+        (WM_DEVICECHANGE, DBT_DEVICEARRIVAL) if unsafe { is_monitor(lparam) } => {
+            Some(DisplayChange::Attached)
+        }
+        (WM_DEVICECHANGE, DBT_DEVICEREMOVECOMPLETE) if unsafe { is_monitor(lparam) } => {
+            Some(DisplayChange::Removed)
+        }
+        (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => {
+            Some(DisplayChange::Resume)
+        }
         _ => None,
     };
     if let Some(reason) = reason {
@@ -101,4 +144,32 @@ unsafe extern "system" fn watch_proc(
         }
     }
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_monitor_interface_notifications_are_display_changes() {
+        let mut event = DEV_BROADCAST_DEVICEINTERFACE_W {
+            dbcc_size: std::mem::size_of::<DEV_BROADCAST_DEVICEINTERFACE_W>() as u32,
+            dbcc_devicetype: DBT_DEVTYP_DEVICEINTERFACE.0,
+            dbcc_classguid: GUID_DEVINTERFACE_MONITOR,
+            ..Default::default()
+        };
+        let matches = |e: &DEV_BROADCAST_DEVICEINTERFACE_W| unsafe {
+            is_monitor(LPARAM(std::ptr::from_ref(e) as isize))
+        };
+        assert!(matches(&event));
+        event.dbcc_classguid = Default::default();
+        assert!(!matches(&event));
+        event.dbcc_classguid = GUID_DEVINTERFACE_MONITOR;
+        event.dbcc_devicetype = windows::Win32::UI::WindowsAndMessaging::DBT_DEVTYP_VOLUME.0;
+        assert!(!matches(&event));
+        event.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE.0;
+        event.dbcc_size = std::mem::size_of::<DEV_BROADCAST_HDR>() as u32;
+        assert!(!matches(&event));
+        assert!(!unsafe { is_monitor(LPARAM(0)) });
+    }
 }

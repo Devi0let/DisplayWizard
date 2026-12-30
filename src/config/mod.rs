@@ -128,16 +128,21 @@ impl ProfileMonitor {
 impl Profile {
     pub fn matches_displays(&self, monitors: &[Monitor]) -> bool {
         let mut active = monitors.iter().filter(|m| m.active);
-        self.monitors.len() == active.clone().count()
+        !self.monitors.is_empty()
+            && self.monitors.len() == active.clone().count()
             && active.all(|m| self.monitor(&m.id).is_some())
     }
 
     pub fn matches_current(&self, monitors: &[Monitor]) -> bool {
         self.matches_displays(monitors)
-            && monitors.iter().filter(|m| m.active).all(|m| {
-                self.monitor(&m.id)
-                    .and_then(|stored| stored.hdr)
-                    .is_none_or(|want| m.hdr.is_ok_and(|hdr| hdr.enabled == want))
+            && self.monitors.iter().all(|stored| {
+                display::resolve(monitors, &stored.id).is_some_and(|live| {
+                    live.active
+                        && live.matches_mode(stored.geometry(), stored.refresh_hz)
+                        && stored
+                            .hdr
+                            .is_none_or(|want| live.hdr.is_ok_and(|hdr| hdr.enabled == want))
+                })
             })
     }
 
@@ -202,7 +207,65 @@ impl Profile {
     }
 }
 
+/// A restore candidate is never presented as the current profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProfileMatch {
+    Current(usize),
+    Multiple,
+    Restore(usize),
+    None,
+}
+
 impl Config {
+    pub(crate) fn profile_match(&self, monitors: &[Monitor]) -> ProfileMatch {
+        let profiles = self.profiles.iter().enumerate();
+        let mut exact = profiles
+            .clone()
+            .filter(|(_, p)| p.matches_current(monitors));
+        if let Some((index, _)) = exact.next() {
+            return if exact.next().is_some() {
+                ProfileMatch::Multiple
+            } else {
+                ProfileMatch::Current(index)
+            };
+        }
+
+        // After wake, position or refresh may have drifted. HDR can distinguish variants
+        // with the same screens, but missing data must never break a tie.
+        let same_set = profiles.filter(|(_, p)| p.matches_displays(monitors));
+        let only_one = same_set.clone().nth(1).is_none();
+        let mut candidate = None;
+        for (index, profile) in same_set {
+            let mut same_hdr = true;
+            for stored in &profile.monitors {
+                let Some(live) = display::resolve(monitors, &stored.id).filter(|m| m.active) else {
+                    return ProfileMatch::None;
+                };
+                if (stored.geometry().is_some() && live.geometry.is_none())
+                    || (stored.refresh_hz.is_some() && live.refresh_hz.is_none())
+                {
+                    return ProfileMatch::None;
+                }
+                if let Some(want) = stored.hdr {
+                    let Ok(hdr) = live.hdr else {
+                        return ProfileMatch::None;
+                    };
+                    if want && !hdr.supported {
+                        return ProfileMatch::None;
+                    }
+                    same_hdr &= want == hdr.enabled;
+                }
+            }
+            if only_one || same_hdr {
+                if candidate.is_some() {
+                    return ProfileMatch::None;
+                }
+                candidate = Some(index);
+            }
+        }
+        candidate.map_or(ProfileMatch::None, ProfileMatch::Restore)
+    }
+
     pub fn heal_profile_ids(&mut self, monitors: &[Monitor]) -> bool {
         let mut changed = false;
         for profile in &mut self.profiles {

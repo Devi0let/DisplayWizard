@@ -121,11 +121,7 @@ pub struct App {
     /// Last time the monitor list was re-read while the popup was open.
     checked_at: Instant,
     tray_rect: Option<tray_icon::Rect>,
-    /// When the display set last changed, while we wait for it to stop changing.
-    displays_changed_at: Option<Instant>,
-    /// When we last drove SetDisplayConfig ourselves. Only used to ignore the events our own
-    /// call produces while it is still in flight.
-    applied_at: Option<Instant>,
+    display_changes: monitors::DisplayChanges,
     /// Consecutive automatic restores, and the display set they were for. Something else on
     /// the machine - the graphics driver, Windows itself - can re-assert its own arrangement
     /// seconds after ours, and two programs taking turns forever would be worse than a wrong
@@ -166,14 +162,7 @@ impl eframe::App for App {
             self.hide(ctx);
             return;
         }
-        if let Some(changed_at) = self.displays_changed_at {
-            if changed_at.elapsed() > Duration::from_millis(1500) {
-                self.displays_changed_at = None;
-                self.restore_layout();
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(400));
-            }
-        }
+        self.poll_display_changes(ctx);
         if !self.visible && !self.main_open {
             return;
         }

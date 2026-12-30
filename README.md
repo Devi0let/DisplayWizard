@@ -50,6 +50,8 @@ To upgrade from 1.0.0, download the latest package once. Run Setup for an instal
 2. Edit the profile to adjust display settings, drag monitors into position, or assign a shortcut.
 3. Use the tray icon or your shortcut to apply it. Right-click a profile in the tray to edit it.
 
+**Restore the layout after standby** applies when your PC wakes or a monitor reconnects. If several profiles match the active displays and HDR state but none matches the current layout and refresh rates, DisplayWizard leaves the screens as they are. Choose the profile you want from the tray or with its shortcut.
+
 The portable build stores `config.toml` next to `DisplayWizard.exe` by default. The installed build uses `%APPDATA%\DisplayWizard\config.toml`. Settings can also point to a folder containing an existing configuration.
 
 Use `--tray` to start in the system tray. Run `.\tools\DisplayWizard-cli.exe --help` for command-line options.

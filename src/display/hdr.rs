@@ -206,7 +206,7 @@ pub(super) fn apply_hdr(desired: &[Desired]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Profile, ProfileMonitor};
+    use crate::config::{Config, Profile, ProfileMatch, ProfileMonitor};
     use crate::display::Monitor;
 
     #[test]
@@ -240,13 +240,37 @@ mod tests {
         };
         let sdr = profile(Some(false));
         let hdr = profile(Some(true));
+        let mut config = Config {
+            profiles: vec![sdr.clone(), hdr.clone()],
+            ..Default::default()
+        };
+        assert_eq!(
+            config.profile_match(std::slice::from_ref(&monitor)),
+            ProfileMatch::Current(0)
+        );
         assert!(sdr.matches_current(std::slice::from_ref(&monitor)));
         assert!(!hdr.matches_current(std::slice::from_ref(&monitor)));
         info.active_color_mode = COLOR_MODE_HDR;
         monitor.hdr = Ok(info.hdr());
+        assert_eq!(
+            config.profile_match(std::slice::from_ref(&monitor)),
+            ProfileMatch::Current(1)
+        );
+        monitor.refresh_hz = Some(120);
+        for p in &mut config.profiles {
+            p.monitors[0].refresh_hz = Some(280);
+        }
+        assert_eq!(
+            config.profile_match(std::slice::from_ref(&monitor)),
+            ProfileMatch::Restore(1)
+        );
         assert!(hdr.matches_current(std::slice::from_ref(&monitor)));
         assert!(!sdr.matches_current(std::slice::from_ref(&monitor)));
         monitor.hdr = Err(5);
+        assert_eq!(
+            config.profile_match(std::slice::from_ref(&monitor)),
+            ProfileMatch::None
+        );
         assert!(!sdr.matches_current(std::slice::from_ref(&monitor)));
         assert!(profile(None).matches_current(std::slice::from_ref(&monitor)));
         monitor.active = false;

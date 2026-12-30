@@ -12,7 +12,7 @@ mod window;
 
 pub(crate) use dialogs::choose_folder;
 pub use dialogs::open_in_editor;
-pub use display_events::listen_for_display_changes;
+pub use display_events::{listen_for_display_changes, DisplayChange};
 pub use process::{
     attach_parent_console, listen_for_show_requests, signal_existing_instance, single_instance,
     InstanceGuard,

@@ -76,7 +76,7 @@ pub fn run(show_on_start: bool) -> Result<()> {
     {
         let (q, c) = (queue.clone(), ctx.clone());
         winutil::listen_for_display_changes(move |reason| {
-            push(&q, Wake::DisplaysChanged(reason));
+            push(&q, Wake::DisplaysChanged(reason, Instant::now()));
             c.request_repaint();
         });
     }
@@ -209,10 +209,8 @@ impl App {
             popup_entrance: None,
             checked_at: Instant::now(),
             tray_rect: None,
-            // Starting up is its own kind of display change: the app was not running when
-            // Windows laid the desktop out at boot, so nothing had a chance to check it.
-            displays_changed_at: Some(Instant::now()),
-            applied_at: None,
+            // Opening the app is not a request to change a manually chosen layout.
+            display_changes: Default::default(),
             restore_attempts: 0,
             restore_target: None,
             hwnd,
